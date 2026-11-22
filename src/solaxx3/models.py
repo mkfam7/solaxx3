@@ -2,14 +2,27 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, NamedTuple, Union
+from typing import Any, Literal, NamedTuple, Union
 
 RegisterType = Literal["input", "holding"]
 DataFormat = Literal["uint16", "int16", "uint32", "int32", "varchar", "datetime"]
 
 RegisterValue = Union[float, str, datetime]
+
+_INTEGER_FORMATS: frozenset[str] = frozenset({"uint16", "int16", "uint32", "int32"})
+
+# Formats whose size in 16-bit registers is fixed by the format itself.
+# ``varchar`` is absent on purpose: its length is whatever the catalog says.
+FIXED_DATA_LENGTHS: dict[str, int] = {
+    "uint16": 1,
+    "int16": 1,
+    "uint32": 2,
+    "int32": 2,
+    "datetime": 6,
+}
 
 
 @dataclass(frozen=True)
@@ -42,12 +55,18 @@ class RegisterInfo:
             raise ValueError(
                 f"{self.name}: data_length must be >= 1, got {self.data_length}"
             )
+        expected_length = FIXED_DATA_LENGTHS.get(self.data_format)
+        if expected_length is not None and self.data_length != expected_length:
+            raise ValueError(
+                f"{self.name}: data_format {self.data_format!r} needs "
+                f"data_length {expected_length}, got {self.data_length}"
+            )
         if self.si_adj == 0:
             raise ValueError(f"{self.name}: si_adj must not be zero")
         if (
-                self.min_value is not None
-                and self.max_value is not None
-                and self.min_value > self.max_value
+            self.min_value is not None
+            and self.max_value is not None
+            and self.min_value > self.max_value
         ):
             raise ValueError(
                 f"{self.name}: min_value ({self.min_value}) is greater than "
@@ -56,7 +75,7 @@ class RegisterInfo:
 
     @property
     def is_integer(self) -> bool:
-        return "int" in self.data_format
+        return self.data_format in _INTEGER_FORMATS
 
     @property
     def is_string(self) -> bool:
@@ -73,7 +92,7 @@ class RegisterInfo:
         return self.address + self.data_length
 
     @classmethod
-    def from_dict(cls, name: str, data: dict) -> RegisterInfo:
+    def from_dict(cls, name: str, data: Mapping[str, Any]) -> RegisterInfo:
         try:
             return cls(
                 name=name,

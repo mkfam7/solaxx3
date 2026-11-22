@@ -72,7 +72,7 @@ Every entry in `src/solaxx3/data/registers.json` has this shape:
 | --- | --- | --- |
 | **`address`** | Where this value starts in the inverter's register map (0-based, within its `register_type`'s address space). | Input and holding registers are separate address spaces - `address: 0` for an input register and `address: 0` for a holding register are two different physical locations. Taken directly from the inverter manufacturer's Modbus protocol document. |
 | **`register_type`** | `"input"` or `"holding"` - which Modbus address space `address` refers to. | Determines whether the client uses function code `0x04` (input, read-only) or `0x03` (holding, read/write) to fetch it. Which category a given value belongs to is decided by the manufacturer and is not inferable from the value itself. |
-| **`data_format`** | One of `uint16`, `int16`, `uint32`, `int32`, `varchar`, `datetime`. Describes the shape of the data. | The `int`/`uint` naming does not by itself control sign decoding. See [section 5](#5-implementation-details). |
+| **`data_format`** | One of `uint16`, `int16`, `uint32`, `int32`, `varchar`, `datetime`. Describes the shape of the data. | The `int`/`uint` naming does not by itself control sign decoding. See [section 5](#5-implementation-details). The fixed-size formats must have the matching `data_length` (checked at load time). |
 | **`si_adj`** | The scaling factor to divide the raw integer by, to get the value in `data_unit`. | Modbus registers only hold integers, so manufacturers preserve decimal precision by scaling: e.g. grid voltage transmitted as `2200` with `si_adj: 10` means `220.0 V`; a current transmitted in milliamps with `si_adj: 1000` converts to amps. The scale must be verified against the manufacturer's Modbus documentation. |
 | **`signed`** | Whether the raw integer is interpreted as two's-complement signed. | This field controls sign handling during decoding (see [section 5](#5-implementation-details)). An incorrect value causes negative readings (e.g. battery discharge current) to decode as large positive numbers. |
 | **`data_unit`** | The unit string after scaling: `"V"`, `"A"`, `"Hz"`, `"°C"`, `"%"`, `"Wh"`, etc. | Metadata for display only; has no effect on decoding. |
@@ -115,8 +115,7 @@ If `signed` is `true`, two's complement is applied over the full 32 bits
 Each register packs two ASCII characters, high byte first:
 
 ```python
-low_byte, high_byte = unpack("BB", int.to_bytes(word, 2, "little"))
-# high_byte decodes to the first character, low_byte to the second
+first_char, second_char = word.to_bytes(2, "big")
 ```
 
 A null byte (`0x00`) in either position is skipped rather than appended,
@@ -131,9 +130,9 @@ Each of the six registers holds one whole field value, not packed bytes:
 sec, minute, hr, day, mon, year = raw_words[:6]
 ```
 
-`year` is a two-digit value (Solax's convention), interpreted via
-`datetime.strptime(..., "%y-%m-%d %H:%M:%S")`, which Python resolves to
-the 2000s (`26` -> `2026`). This assumption breaks for dates past 2099.
+`year` is a two-digit value (Solax's convention) and is always read as
+`2000 + year` (`26` -> `2026`; the range is 2000-2099). A year above 99 or any
+other invalid field (month 0, hour 24, ...) raises `RegisterDecodeError`.
 
 ---
 
@@ -148,6 +147,7 @@ src/solaxx3/
 ├── registers.py           RegisterRepository -- loads, validates, and serves the catalog.
 ├── schema.py              Validates registers.json's structure at load time.
 ├── exceptions.py          Every error this package can raise.
+├── py.typed               Marks the package as typed (PEP 561).
 ├── utils.py               join_msb_lsb / twos_complement -- the low-level binary math.
 └── data/
     └── registers.json     The register definitions (hand-editable JSON).
@@ -161,9 +161,8 @@ tests/
 
 ### `data_format`'s `int`/`uint` naming does not control sign decoding
 
-`RegisterInfo.is_integer` is `"int" in self.data_format`, which is `True`
-for all four numeric formats - `uint16` and `int16` both contain the
-substring `"int"`, as do `uint32`/`int32`. `data_format` therefore only
+`RegisterInfo.is_integer` is `True` for all four numeric formats
+(`uint16`, `int16`, `uint32`, `int32`). `data_format` therefore only
 distinguishes integer vs. string vs. datetime during decoding, not signed
 vs. unsigned. **The `signed` field is what determines whether two's
 complement is applied.**
@@ -203,6 +202,22 @@ retried; blocks 1, 2, 4, 5 are not re-fetched. Worst case, a single call
 can generate `num_blocks * max_retries` Modbus requests, not just
 `max_retries`.
 
+A block attempt counts as failed when pymodbus raises, the response is a
+Modbus error, **or the response holds fewer registers than requested** (which
+would silently shift every later address).
+
+pymodbus has its own retry mechanism underneath (`retries=3` by default). On
+pymodbus 3.8 and later it re-sends a request that got no answer, so one failing
+block costs up to `max_retries * 4` requests, each waiting up to `timeout`
+seconds (measured against a fake RTU slave: 12 requests instead of 3; on
+3.0 - 3.7 it was 3). It is
+deliberately **not** switched off with `retries=0`: in pymodbus 3.7.x that
+setting also limits how often the client polls for the response bytes, and
+every read then fails even against a healthy device.
+
+`read_all_registers()` stores the new input and holding data only after *both*
+reads succeeded, so a failure never leaves a mix of two snapshots.
+
 ### The register catalog is a process-wide singleton by default
 
 `default_repository()` is decorated with `@lru_cache(maxsize=1)` - the
@@ -215,7 +230,11 @@ cannot be mutated by one caller in a way that would be visible to others.
 
 `schema.py`'s `REGISTER_ENTRY_SCHEMA` has `"additionalProperties": False`
 - any key in `registers.json` not listed in `properties` fails validation
-at load time. Adding a new field to `RegisterInfo` (in `models.py`) that
+at load time. Rules that span several fields (`min_value <= max_value`,
+`si_adj != 0`, `data_length` matching a fixed-size `data_format`) live in
+`_validate_cross_field_rules`; duplicate keys and malformed JSON are reported
+by `registers._parse_catalog_json`. All of them raise
+`CatalogValidationError`. Adding a new field to `RegisterInfo` (in `models.py`) that
 should be settable from JSON requires also adding it to
 `REGISTER_ENTRY_SCHEMA["properties"]` in `schema.py`, or every catalog
 file (including the bundled one, the moment the new field is used) fails
@@ -273,7 +292,8 @@ to change together:
 
 1. **`models.py`** - add the new value to the `DataFormat` `Literal`, and,
    if it needs its own "is this format X" check (like `is_integer`/
-   `is_string`/`is_datetime`), add a property for it.
+   `is_string`/`is_datetime`), add a property for it. If its size in registers
+   is fixed, add it to `FIXED_DATA_LENGTHS` (used by the model and the schema).
 2. **`schema.py`** - add the new value to
    `REGISTER_ENTRY_SCHEMA["properties"]["data_format"]["enum"]`, or every
    catalog entry using it fails schema validation.
@@ -292,8 +312,14 @@ the new format passes validation).
 pip install -e ".[dev]"   # required once -- see the src/ layout note in section 5
 pytest --cov=solaxx3
 ruff check .
+black --check .
 mypy src/solaxx3
 ```
+
+The test suite is configured with `filterwarnings = error`, so a deprecation
+warning from Python or a dependency fails the run instead of going unnoticed.
+The code is supported and tested on Python 3.9 - 3.15. mypy can only target
+3.10+, so 3.9 is covered by running the tests, not by type-checking.
 
 One test file per module:
 
@@ -303,7 +329,9 @@ One test file per module:
 | `test_models.py` | `RegisterInfo` validation | No |
 | `test_schema.py` | The catalog validator, in isolation | No |
 | `test_decoding.py` | Every data format, including range validation | No |
-| `test_registers.py` | Catalog loading, lookup, schema enforcement | No |
+| `test_registers.py` | Catalog loading, lookup, schema enforcement, duplicate keys | No |
+| `test_exceptions.py` | Messages and pickling of the exception classes | No |
+| `test_legacy.py` | The deprecated `SolaxRegistersInfo` shim | No |
 | `test_client.py` | Connect/disconnect, retries, backoff timing, the slave/device_id self-correction, read errors | Yes - mocks `pymodbus.client.ModbusSerialClient` |
 
 A test requiring `unittest.mock` outside `test_client.py` indicates that

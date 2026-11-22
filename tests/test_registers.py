@@ -76,3 +76,39 @@ def test_from_json_file_rejects_a_catalog_that_fails_schema_validation(tmp_path)
 
     assert any("missing required field 'address'" in e for e in exc_info.value.errors)
     assert any("not one of" in e for e in exc_info.value.errors)
+
+
+def test_from_json_file_accepts_a_path_object():
+    assert len(RegisterRepository.from_json_file(DATA_FILE)) == len(
+        default_repository()
+    )
+
+
+def test_bundled_catalog_has_no_duplicate_keys():
+    # loading raises CatalogValidationError if any key is defined twice
+    assert len(RegisterRepository.from_package_data()) > 0
+
+
+def test_duplicate_register_names_are_rejected(tmp_path):
+    entry = (
+        '{"address": 0, "register_type": "input", "data_format": "uint16",'
+        ' "si_adj": 1, "signed": false, "data_unit": "V", "data_length": 1,'
+        ' "description": "d"}'
+    )
+    catalog_file = tmp_path / "dup.json"
+    catalog_file.write_text(f'{{"grid_voltage": {entry}, "grid_voltage": {entry}}}')
+
+    with pytest.raises(CatalogValidationError) as exc_info:
+        RegisterRepository.from_json_file(catalog_file)
+
+    assert any("duplicate key 'grid_voltage'" in e for e in exc_info.value.errors)
+
+
+def test_invalid_json_is_reported_as_catalog_validation_error(tmp_path):
+    catalog_file = tmp_path / "broken.json"
+    catalog_file.write_text('{"grid_voltage": ')
+
+    with pytest.raises(CatalogValidationError) as exc_info:
+        RegisterRepository.from_json_file(catalog_file)
+
+    assert exc_info.value.errors[0].startswith("invalid JSON")

@@ -3,7 +3,11 @@ from datetime import datetime
 import pytest
 
 from solaxx3.decoding import decode_register_value
-from solaxx3.exceptions import RegisterValueOutOfRangeError
+from solaxx3.exceptions import (
+    RegisterDecodeError,
+    RegisterValueOutOfRangeError,
+    SolaxX3Error,
+)
 from solaxx3.models import RegisterInfo
 
 
@@ -108,3 +112,59 @@ class TestRangeValidation:
         )
         word = (ord("A") << 8) | 0
         assert decode_register_value(register, [word]) == "A"
+
+
+class TestDecodeErrors:
+    def test_decode_errors_are_package_errors_and_value_errors(self):
+        # RegisterDecodeError subclasses ValueError for backward compatibility
+        register = make_register(data_format="uint32", data_length=2)
+        with pytest.raises(RegisterDecodeError) as exc_info:
+            decode_register_value(register, [1])
+        assert isinstance(exc_info.value, SolaxX3Error)
+        assert isinstance(exc_info.value, ValueError)
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            [0, 0, 0, 0, 0, 0],  # all zeros: day 0 / month 0
+            [0, 0, 0, 1, 13, 26],  # month 13
+            [0, 0, 24, 1, 1, 26],  # hour 24
+            [0, 0, 0, 1, 1, 2026],  # four-digit year instead of two-digit
+        ],
+    )
+    def test_invalid_datetime_raises_decode_error(self, raw):
+        register = make_register(
+            data_format="datetime", data_length=6, si_adj=1, data_unit="N/A"
+        )
+        with pytest.raises(RegisterDecodeError):
+            decode_register_value(register, raw)
+
+
+class TestDatetimeYear:
+    @pytest.mark.parametrize(
+        ("two_digit_year", "expected_year"),
+        [(0, 2000), (26, 2026), (68, 2068), (69, 2069), (99, 2099)],
+    )
+    def test_two_digit_year_always_means_2000s(self, two_digit_year, expected_year):
+        # strptime's %y would have mapped 69-99 to 1969-1999
+        register = make_register(
+            data_format="datetime", data_length=6, si_adj=1, data_unit="N/A"
+        )
+        raw = [0, 0, 0, 1, 1, two_digit_year]
+        assert decode_register_value(register, raw).year == expected_year
+
+
+def test_string_decoding_skips_padding_in_either_byte():
+    register = make_register(
+        data_format="varchar", data_length=3, si_adj=1, data_unit="N/A"
+    )
+    words = [(ord("H") << 8) | ord("i"), ord("!"), 0x0000]  # "Hi", "\0!", "\0\0"
+    assert decode_register_value(register, words) == "Hi!"
+
+
+def test_string_decoding_ignores_words_beyond_data_length():
+    register = make_register(
+        data_format="varchar", data_length=1, si_adj=1, data_unit="N/A"
+    )
+    words = [(ord("A") << 8) | ord("B"), (ord("C") << 8) | ord("D")]
+    assert decode_register_value(register, words) == "AB"

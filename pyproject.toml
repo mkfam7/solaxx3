@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "solaxx3"
-version = "2.0.0"
+dynamic = ["version"]
 description = "Read register values from a Solax X3 inverter over Modbus RTU"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -18,16 +18,24 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Typing :: Typed",
 ]
 keywords = ["Solax", "solax-x3", "solaxx3", "solar inverter", "RTU", "MODBUS"]
 dependencies = [
     "pymodbus[serial]>=3.0",
 ]
+
+[project.urls]
+Source = "https://github.com/mkfam7/solaxx3"
+Issues = "https://github.com/mkfam7/solaxx3/issues"
+Changelog = "https://github.com/mkfam7/solaxx3/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = [
@@ -42,18 +50,30 @@ dev = [
 where = ["src"]
 include = ["solaxx3*"]
 
+[tool.setuptools.dynamic]
+version = { attr = "solaxx3.__version__" }
+
 [tool.setuptools.package-data]
-solaxx3 = ["data/*.json"]
+solaxx3 = ["data/*.json", "py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# surface deprecations early, so new Python releases don't break us silently
+filterwarnings = ["error"]
 
 [tool.black]
 line-length = 88
 
 [tool.ruff]
 line-length = 88
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
 
 [tool.mypy]
+# mypy itself can only target 3.10+; the code is run-tested on 3.9 as well
 python_version = "3.10"
 disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_return_any = true

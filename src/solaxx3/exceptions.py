@@ -28,6 +28,13 @@ class UnknownRegisterError(SolaxX3Error, KeyError):
         self.name = name
         super().__init__(f"Unknown register: {name!r}")
 
+    def __str__(self) -> str:
+        # ``KeyError.__str__`` would show the repr of the message (extra quotes).
+        return str(self.args[0])
+
+    def __reduce__(self) -> tuple[type[UnknownRegisterError], tuple[str]]:
+        return (type(self), (self.name,))  # keeps the exception picklable
+
 
 class RegistersNotLoadedError(SolaxX3Error):
     """Raised when a register is read before ``read_all_registers`` ran."""
@@ -44,6 +51,15 @@ class RegisterReadError(SolaxX3Error):
 
     Raised only after retries (see ``SolaxX3(max_retries=...)``) have been
     exhausted — a single transient failure does not raise this.
+    """
+
+
+class RegisterDecodeError(SolaxX3Error, ValueError):
+    """Raised when raw register words cannot be decoded into a value.
+
+    Inherits from ``ValueError`` too, so code that caught the ``ValueError``
+    raised by earlier versions keeps working. Typical causes: an invalid
+    datetime reported by the inverter, or too few words for the register.
     """
 
 
@@ -84,3 +100,11 @@ class RegisterValueOutOfRangeError(SolaxX3Error):
             f"{name}: decoded value {value} is outside the expected range "
             f"[{minimum}, {maximum}] — the reading may be corrupted"
         )
+
+    def __reduce__(
+        self,
+    ) -> tuple[
+        type[RegisterValueOutOfRangeError],
+        tuple[str, float, float | None, float | None],
+    ]:
+        return (type(self), (self.name, self.value, self.minimum, self.maximum))

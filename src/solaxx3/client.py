@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, TypeVar
 
 from pymodbus import __version__ as pymodbus_version
 from pymodbus.client import ModbusSerialClient
-from typing_extensions import Self
 
 from .decoding import decode_register_value
 from .exceptions import (
@@ -22,6 +22,8 @@ from .registers import RegisterRepository, default_repository
 logger = logging.getLogger(__name__)
 
 _MAX_REGISTERS_PER_REQUEST = 100
+
+_SolaxX3T = TypeVar("_SolaxX3T", bound="SolaxX3")
 
 
 class SolaxX3:
@@ -37,9 +39,9 @@ class SolaxX3:
     Args:
         port: serial device path (default: ``/dev/ttyUSB0``).
         baudrate: bits per second (default: 115200).
-        timeout: timeout for a request, in seconds (default: 3).
+        timeout: timeout for a single request, in seconds (default: 3).
         parity: ``"E"``ven, ``"O"``dd, or ``"N"``one (default: ``"N"``).
-        stopbits: number of stop bits, 0-2 (default: 1).
+        stopbits: number of stop bits, 1 or 2 (default: 1).
         bytesize: number of bits per byte, 7 or 8 (default: 8).
         device_id: Modbus unit/slave id of the inverter (default: 1).
         register_repository: source of register definitions. Defaults to
@@ -48,7 +50,9 @@ class SolaxX3:
         max_retries: number of attempts for each block read before giving
             up and raising :class:`RegisterReadError` (default: 3). Guards
             against transient RS485/serial glitches, which are common on
-            these links.
+            these links. Note that pymodbus performs its own retries per
+            request (3 by default) underneath this, so one failing block can
+            cost up to ``max_retries * 4`` requests on the wire.
         retry_backoff_seconds: base delay between retry attempts; doubles
             after each attempt (exponential backoff), e.g. with the
             default 0.2 the delays are 0.2s, 0.4s, ... (default: 0.2).
@@ -59,22 +63,23 @@ class SolaxX3:
     """
 
     def __init__(
-            self,
-            port: str = "/dev/ttyUSB0",
-            baudrate: int = 115200,
-            timeout: int = 3,
-            parity: Literal["E", "O", "N"] = "N",
-            stopbits: Literal[0, 1, 2] = 1,
-            bytesize: Literal[7, 8] = 8,
-            device_id: int = 1,
-            register_repository: RegisterRepository | None = None,
-            max_retries: int = 3,
-            retry_backoff_seconds: float = 0.2,
-            validate_ranges: bool = True,
+        self,
+        port: str = "/dev/ttyUSB0",
+        baudrate: int = 115200,
+        timeout: float = 3,
+        parity: Literal["E", "O", "N"] = "N",
+        stopbits: Literal[1, 2] = 1,
+        bytesize: Literal[7, 8] = 8,
+        device_id: int = 1,
+        register_repository: RegisterRepository | None = None,
+        max_retries: int = 3,
+        retry_backoff_seconds: float = 0.2,
+        validate_ranges: bool = True,
     ) -> None:
         if max_retries < 1:
             raise ValueError(f"max_retries must be >= 1, got {max_retries}")
 
+        self._port = port
         self._device_id = device_id
         self._registers = register_repository or default_repository()
         self._slave_param_name = _guess_slave_param_name(pymodbus_version)
@@ -100,8 +105,11 @@ class SolaxX3:
     def connected(self) -> bool:
         return self._connected
 
-    def __enter__(self) -> Self:
-        self.connect()
+    def __enter__(self: _SolaxX3T) -> _SolaxX3T:
+        if not self.connect():
+            raise SolaxConnectionError(
+                f"Could not connect to the inverter on {self._port}"
+            )
         return self
 
     def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> None:
@@ -139,12 +147,14 @@ class SolaxX3:
                 "Not connected to the inverter. Call connect() first."
             )
 
-        self._input_registers_values = self._read_register_block(
+        input_values = self._read_register_block(
             "input", self.client.read_input_registers
         )
-        self._holding_registers_values = self._read_register_block(
+        holding_values = self._read_register_block(
             "holding", self.client.read_holding_registers
         )
+        self._input_registers_values = input_values
+        self._holding_registers_values = holding_values
 
     def read(self, name: str) -> RegisterReading:
         """Return the decoded value and unit for the register named ``name``.
@@ -153,6 +163,10 @@ class SolaxX3:
             UnknownRegisterError: if ``name`` isn't a known register.
             RegistersNotLoadedError: if :meth:`read_all_registers` hasn't
                 been called yet.
+            RegisterReadError: if the register lies outside the data loaded
+                by the last :meth:`read_all_registers` call.
+            RegisterDecodeError: if the raw words cannot be decoded (e.g. the
+                inverter reports an invalid datetime).
             RegisterValueOutOfRangeError: if range validation is enabled
                 and the decoded value falls outside the register's
                 declared sanity bounds.
@@ -174,63 +188,60 @@ class SolaxX3:
 
         return self._registers.list_names()
 
-    def _read_register_block(self, register_type: RegisterType, read_fn: Callable) -> list[int]:
+    def _read_register_block(
+        self, register_type: RegisterType, read_fn: Callable[..., Any]
+    ) -> list[int]:
         register_count = self._registers.max_register_count(register_type)
         values: list[int] = []
         address = 0
 
         while address < register_count:
             block_size = min(_MAX_REGISTERS_PER_REQUEST, register_count - address)
-            response = self._read_block_with_retry(
-                read_fn, register_type, address, block_size
+            values.extend(
+                self._read_block_with_retry(read_fn, register_type, address, block_size)
             )
-            values.extend(response.registers)
             address += block_size
 
         return values
 
     def _read_block_with_retry(
-            self, read_fn: Callable, register_type: RegisterType, address: int, block_size: int
-    ) -> Any:
+        self,
+        read_fn: Callable[..., Any],
+        register_type: RegisterType,
+        address: int,
+        block_size: int,
+    ) -> list[int]:
         """Read one block, retrying transient failures with exponential backoff.
 
-        A "transient failure" is either an exception raised by pymodbus
-        itself (e.g. a serial timeout) or a Modbus error response
-        (``response.isError()``) -- both are common on noisy RS485 links and
-        usually succeed on the next attempt. Raises
+        A "transient failure" is an exception raised by pymodbus itself (e.g.
+        a serial timeout), a Modbus error response (``response.isError()``),
+        or a response carrying fewer registers than requested (which would
+        silently shift every later address) -- all are common on noisy RS485
+        links and usually succeed on the next attempt. Raises
         :class:`RegisterReadError` only once every attempt has failed.
         """
 
-        last_error: Any = None
+        last_error: object = None
 
         for attempt in range(1, self._max_retries + 1):
             try:
                 response = self._call_read(read_fn, address, block_size)
             except Exception as exc:  # pymodbus raises various exception types
                 last_error = exc
-                logger.warning(
-                    "Attempt %d/%d: reading %s registers [%d:%d] raised %s",
-                    attempt,
-                    self._max_retries,
-                    register_type,
-                    address,
-                    address + block_size,
-                    exc,
-                )
             else:
-                if response is not None and not response.isError():
-                    return response
-                last_error = response
-                logger.warning(
-                    "Attempt %d/%d: reading %s registers [%d:%d] returned "
-                    "an error response: %s",
-                    attempt,
-                    self._max_retries,
-                    register_type,
-                    address,
-                    address + block_size,
-                    response,
-                )
+                last_error = _describe_response_problem(response, block_size)
+                if last_error is None:
+                    return list(response.registers[:block_size])
+
+            logger.warning(
+                "Attempt %d/%d: reading %s registers [%d:%d] failed: %s",
+                attempt,
+                self._max_retries,
+                register_type,
+                address,
+                address + block_size,
+                last_error,
+            )
 
             if attempt < self._max_retries:
                 delay = self._retry_backoff_seconds * (2 ** (attempt - 1))
@@ -242,7 +253,9 @@ class SolaxX3:
             f"attempt(s): {last_error}"
         )
 
-    def _call_read(self, read_fn: Callable, address: int, block_size: int) -> Any:
+    def _call_read(
+        self, read_fn: Callable[..., Any], address: int, block_size: int
+    ) -> Any:
         """Call ``read_fn``, self-correcting the slave/device_id keyword.
 
         The keyword name guessed in ``__init__`` from the pymodbus version
@@ -283,7 +296,7 @@ class SolaxX3:
             )
 
     def _read_register_range(
-            self, register_type: RegisterType, address: int, count: int
+        self, register_type: RegisterType, address: int, count: int
     ) -> list[int]:
         values = (
             self._input_registers_values
@@ -302,28 +315,36 @@ class SolaxX3:
                 "map may have changed."
             )
 
-        return values[address: address + count]
+        return values[address : address + count]
+
+
+def _describe_response_problem(response: Any, block_size: int) -> str | None:
+    """Return why ``response`` is unusable, or ``None`` if it is fine."""
+
+    if response is None:
+        return "no response"
+    if response.isError():
+        return f"error response: {response}"
+    if len(response.registers) < block_size:
+        return (
+            f"expected {block_size} registers, " f"received {len(response.registers)}"
+        )
+    return None
+
+
+_VERSION_PREFIX = re.compile(r"\s*(\d+)\.(\d+)")
 
 
 def _guess_slave_param_name(version_string: str) -> str:
     """Best-effort guess of the Modbus unit-id keyword from a pymodbus version.
 
     pymodbus's history for this keyword:
-        < 3.0      "unit="
         3.0 - 3.9  "slave="
         3.10+      "device_id="  (renamed in pymodbus PR #2600)
-
-    This package requires pymodbus>=3.0 (see pyproject.toml), so only the
-    "slave" / "device_id" split is handled here. This is a *guess* from the
-    version string -- :meth:`SolaxX3._call_read` corrects it at runtime if
-    it turns out to be wrong, so an unusual version string (a pre-release,
-    a vendored fork, a future rename) degrades to "one extra retry" rather
-    than a hard failure.
     """
 
-    try:
-        major, minor, *_ = (int(part) for part in version_string.split("."))
-    except ValueError:
+    match = _VERSION_PREFIX.match(version_string)
+    if match is None:
         logger.warning(
             "Could not parse pymodbus version %r; assuming a recent version "
             "and using the 'device_id' parameter name (will self-correct if "
@@ -332,4 +353,5 @@ def _guess_slave_param_name(version_string: str) -> str:
         )
         return "device_id"
 
+    major, minor = int(match.group(1)), int(match.group(2))
     return "slave" if (major, minor) < (3, 10) else "device_id"

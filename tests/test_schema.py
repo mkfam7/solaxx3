@@ -78,3 +78,30 @@ def test_errors_from_multiple_registers_are_all_collected():
     errors = validate_catalog({"good": VALID_ENTRY, "bad": bad_entry})
     assert len(errors) == 1
     assert "bad: missing required field 'address'" in errors[0]
+
+
+def test_zero_si_adj_is_reported_not_raised():
+    entry = dict(VALID_ENTRY, si_adj=0)
+    assert any("si_adj must not be zero" in e for e in validate_catalog({"x": entry}))
+
+
+def test_data_length_must_match_fixed_size_formats():
+    entry = dict(VALID_ENTRY, data_format="uint16", data_length=2)
+    errors = validate_catalog({"x": entry})
+    assert any("needs data_length 1" in e for e in errors)
+
+
+def test_datetime_requires_six_registers():
+    entry = dict(VALID_ENTRY, data_format="datetime", data_length=3)
+    errors = validate_catalog({"x": entry})
+    assert any("needs data_length 6" in e for e in errors)
+
+
+def test_varchar_may_have_any_length():
+    entry = dict(VALID_ENTRY, data_format="varchar", data_length=7)
+    assert validate_catalog({"x": entry}) == []
+
+
+def test_all_problems_are_collected_in_one_pass():
+    entry = dict(VALID_ENTRY, si_adj=0, data_length=2)
+    assert len(validate_catalog({"x": entry})) == 2

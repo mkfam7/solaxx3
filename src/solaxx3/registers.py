@@ -9,14 +9,48 @@ once, validated, and exposed through :class:`RegisterRepository`.
 from __future__ import annotations
 
 import json
+import os
+from collections import Counter
 from functools import lru_cache
 from importlib import resources
+from pathlib import Path
+from typing import Any
 
 from .exceptions import CatalogValidationError, UnknownRegisterError
 from .models import RegisterInfo, RegisterType
 from .schema import validate_catalog
 
 _DEFAULT_DATA_FILE = "registers.json"
+
+
+def _parse_catalog_json(text: str) -> Any:
+    """Parse catalog JSON, turning every kind of syntax problem into a
+    :class:`CatalogValidationError`.
+
+    ``json`` silently keeps the *last* of two identical keys, which in a
+    hand-edited catalog of hundreds of entries would quietly drop a register
+    definition. Duplicates are therefore reported as errors instead.
+    """
+
+    duplicates: list[str] = []
+
+    def collect_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        counts = Counter(key for key, _ in pairs)
+        duplicates.extend(
+            f"duplicate key {key!r} (defined {count} times)"
+            for key, count in counts.items()
+            if count > 1
+        )
+        return dict(pairs)
+
+    try:
+        raw = json.loads(text, object_pairs_hook=collect_duplicates)
+    except json.JSONDecodeError as exc:
+        raise CatalogValidationError([f"invalid JSON: {exc}"]) from exc
+
+    if duplicates:
+        raise CatalogValidationError(duplicates)
+    return raw
 
 
 class RegisterRepository:
@@ -26,12 +60,17 @@ class RegisterRepository:
         self._registers = registers
 
     @classmethod
-    def from_json_file(cls, path: str) -> RegisterRepository:
-        """Build a repository from a JSON file on disk."""
+    def from_json_file(cls, path: str | os.PathLike[str]) -> RegisterRepository:
+        """Build a repository from a JSON file on disk.
 
-        with open(path, "r", encoding="utf-8") as handle:
-            raw = json.load(handle)
-        return cls._from_raw(raw)
+        Raises:
+            CatalogValidationError: if the file is not valid JSON or does not
+                match the catalog schema.
+        """
+
+        return cls._from_raw(
+            _parse_catalog_json(Path(path).read_text(encoding="utf-8"))
+        )
 
     @classmethod
     def from_package_data(cls) -> RegisterRepository:
@@ -39,13 +78,14 @@ class RegisterRepository:
 
         raw_text = (
             resources.files("solaxx3")
-            .joinpath("data").joinpath(_DEFAULT_DATA_FILE)
+            .joinpath("data")
+            .joinpath(_DEFAULT_DATA_FILE)
             .read_text(encoding="utf-8")
         )
-        return cls._from_raw(json.loads(raw_text))
+        return cls._from_raw(_parse_catalog_json(raw_text))
 
     @classmethod
-    def _from_raw(cls, raw: dict[str, dict]) -> RegisterRepository:
+    def _from_raw(cls, raw: Any) -> RegisterRepository:
         errors = validate_catalog(raw)
         if errors:
             raise CatalogValidationError(errors)
@@ -104,8 +144,7 @@ class RegisterRepository:
 def default_repository() -> RegisterRepository:
     """Return the repository built from the package's bundled data file.
 
-    Cached because the catalog is immutable and reasonably large (~350
-    entries) -- no need to re-parse the JSON file on every call.
+    Cached because the catalog is immutable and reasonably large.
     """
 
     return RegisterRepository.from_package_data()

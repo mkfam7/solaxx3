@@ -63,3 +63,25 @@ def test_from_dict_bounds_default_to_none_when_absent():
     del data["name"]
     info = RegisterInfo.from_dict("test_register", data)
     assert (info.min_value, info.max_value) == (None, None)
+
+
+def test_fixed_size_format_with_wrong_data_length_rejected():
+    with pytest.raises(ValueError, match="needs data_length 2"):
+        RegisterInfo(**make_kwargs(data_format="uint32", data_length=1))
+
+
+@pytest.mark.parametrize(
+    ("data_format", "is_integer"),
+    [
+        ("uint16", True),
+        ("int16", True),
+        ("uint32", True),
+        ("int32", True),
+        ("varchar", False),
+        ("datetime", False),
+    ],
+)
+def test_is_integer_is_true_only_for_numeric_formats(data_format, is_integer):
+    length = {"uint32": 2, "int32": 2, "datetime": 6}.get(data_format, 1)
+    info = RegisterInfo(**make_kwargs(data_format=data_format, data_length=length))
+    assert info.is_integer is is_integer

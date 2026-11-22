@@ -3,6 +3,7 @@
 from .client import SolaxX3
 from .exceptions import (
     CatalogValidationError,
+    RegisterDecodeError,
     RegisterReadError,
     RegistersNotLoadedError,
     RegisterValueOutOfRangeError,
@@ -17,6 +18,7 @@ __version__ = "2.0.0"
 
 __all__ = [
     "CatalogValidationError",
+    "RegisterDecodeError",
     "RegisterInfo",
     "RegisterReadError",
     "RegisterReading",

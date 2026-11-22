@@ -9,9 +9,8 @@ describes. Keeping it pure makes it trivial to unit test without a real
 from __future__ import annotations
 
 from datetime import datetime
-from struct import unpack
 
-from .exceptions import RegisterValueOutOfRangeError
+from .exceptions import RegisterDecodeError, RegisterValueOutOfRangeError
 from .models import RegisterInfo, RegisterValue
 from .utils import join_msb_lsb, twos_complement
 
@@ -29,10 +28,15 @@ def decode_register_value(
             ``min_value``/``max_value``, raise :class:`RegisterValueOutOfRangeError`
             when the decoded value falls outside them. Only applies to
             numeric (integer) registers.
+
+    Raises:
+        RegisterDecodeError: if the words cannot be decoded (too few words,
+            or an invalid datetime reported by the inverter).
+        RegisterValueOutOfRangeError: see ``validate_range``.
     """
 
     if len(raw_words) < register_info.data_length:
-        raise ValueError(
+        raise RegisterDecodeError(
             f"{register_info.name}: expected {register_info.data_length} "
             f"register word(s), got {len(raw_words)}"
         )
@@ -66,7 +70,7 @@ def _decode_integer(register_info: RegisterInfo, raw_words: list[int]) -> float:
     elif register_info.data_length == 2:
         value = join_msb_lsb(raw_words[1], raw_words[0])
     else:
-        raise ValueError(
+        raise RegisterDecodeError(
             f"{register_info.name}: unsupported integer data_length "
             f"{register_info.data_length}"
         )
@@ -78,24 +82,26 @@ def _decode_integer(register_info: RegisterInfo, raw_words: list[int]) -> float:
 
 
 def _decode_string(register_info: RegisterInfo, raw_words: list[int]) -> str:
-    characters: list[str] = []
-
-    for word in raw_words[: register_info.data_length]:
-        low_byte, high_byte = unpack("BB", int.to_bytes(word, 2, "little"))
-        if high_byte != 0x0:
-            characters.append(chr(high_byte))
-        if low_byte != 0x0:
-            characters.append(chr(low_byte))
-
-    return "".join(characters)
+    # Each word packs two characters, high byte first; NUL bytes are padding.
+    data = bytes(
+        byte
+        for word in raw_words[: register_info.data_length]
+        for byte in word.to_bytes(2, "big")
+        if byte != 0
+    )
+    return data.decode("latin-1")
 
 
 def _decode_datetime(register_info: RegisterInfo, raw_words: list[int]) -> datetime:
-    sec, minute, hr, day, mon, year = raw_words[: register_info.data_length]
-    text = f"{year:02}-{mon:02}-{day:02} {hr:02}:{minute:02}:{sec:02}"
+    # One register per field; the year is two-digit (Solax convention: 2000+).
+    second, minute, hour, day, month, year = raw_words[: register_info.data_length]
     try:
-        return datetime.strptime(text, "%y-%m-%d %H:%M:%S")
+        if not 0 <= year <= 99:
+            raise ValueError("year must be a two-digit value (0-99)")
+        return datetime(2000 + year, month, day, hour, minute, second)
     except ValueError as exc:
-        raise ValueError(
-            f"{register_info.name}: inverter returned an invalid datetime {text!r}"
+        raise RegisterDecodeError(
+            f"{register_info.name}: inverter returned an invalid datetime "
+            f"(year={year}, month={month}, day={day}, hour={hour}, "
+            f"minute={minute}, second={second}): {exc}"
         ) from exc

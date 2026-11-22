@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .models import FIXED_DATA_LENGTHS
+
 REGISTER_ENTRY_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": [
@@ -124,19 +126,44 @@ def validate_catalog(raw: Any) -> list[str]:
     errors: list[str] = []
     for name, entry in raw.items():
         errors.extend(_validate_instance(entry, REGISTER_ENTRY_SCHEMA, name))
-
-        # cross-field check that plain per-field validation can't express
         if isinstance(entry, dict):
-            min_value = entry.get("min_value")
-            max_value = entry.get("max_value")
-            if (
-                    isinstance(min_value, (int, float))
-                    and isinstance(max_value, (int, float))
-                    and min_value > max_value
-            ):
-                errors.append(
-                    f"{name}: min_value ({min_value}) is greater than "
-                    f"max_value ({max_value})"
-                )
+            errors.extend(_validate_cross_field_rules(name, entry))
+
+    return errors
+
+
+def _validate_cross_field_rules(name: str, entry: dict[str, Any]) -> list[str]:
+    """Checks that plain per-field validation can't express."""
+
+    errors: list[str] = []
+
+    min_value = entry.get("min_value")
+    max_value = entry.get("max_value")
+    if (
+        isinstance(min_value, (int, float))
+        and isinstance(max_value, (int, float))
+        and min_value > max_value
+    ):
+        errors.append(
+            f"{name}: min_value ({min_value}) is greater than max_value ({max_value})"
+        )
+
+    if _type_matches(entry.get("si_adj"), "number") and entry["si_adj"] == 0:
+        errors.append(f"{name}: si_adj must not be zero")
+
+    data_format = entry.get("data_format")
+    data_length = entry.get("data_length")
+    expected_length = (
+        FIXED_DATA_LENGTHS.get(data_format) if isinstance(data_format, str) else None
+    )
+    if (
+        expected_length is not None
+        and _type_matches(data_length, "integer")
+        and data_length != expected_length
+    ):
+        errors.append(
+            f"{name}: data_format '{data_format}' needs data_length "
+            f"{expected_length}, got {data_length}"
+        )
 
     return errors

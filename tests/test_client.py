@@ -77,6 +77,12 @@ class TestGuessSlaveParamName:
     def test_unparseable_version_falls_back_to_device_id(self):
         assert _guess_slave_param_name("not-a-version") == "device_id"
 
+    def test_pre_release_suffixes_are_ignored(self):
+        assert _guess_slave_param_name("3.9.0rc1") == "slave"
+        assert _guess_slave_param_name("3.9.2.dev4") == "slave"
+        assert _guess_slave_param_name("3.10.0rc1") == "device_id"
+        assert _guess_slave_param_name("3.10") == "device_id"
+
 
 class TestConnect:
     def test_connect_success_sets_connected_true(self, client):
@@ -106,6 +112,12 @@ class TestConnect:
         with client as c:
             assert c.connected is True
         client.client.close.assert_called_once()
+
+    def test_context_manager_raises_when_connection_fails(self, client):
+        client.client.connect.return_value = False
+        with pytest.raises(SolaxConnectionError):
+            with client:
+                pytest.fail("the with-body must not run without a connection")
 
 
 class TestReadAllRegisters:
@@ -139,8 +151,32 @@ class TestReadAllRegisters:
         client.connect()
         client.client.read_input_registers.return_value = None
 
-        with pytest.raises(RegisterReadError):
+        with patch("solaxx3.client.time.sleep"), pytest.raises(RegisterReadError):
             client.read_all_registers()
+
+    def test_raises_register_read_error_on_short_response(self, client):
+        # fewer registers than requested would shift every later address
+        client.client.connect.return_value = True
+        client.connect()
+        client.client.read_input_registers.return_value = modbus_response([])
+
+        with patch("solaxx3.client.time.sleep"), pytest.raises(RegisterReadError):
+            client.read_all_registers()
+
+    def test_failed_read_keeps_previous_data_consistent(self, client):
+        client.client.connect.return_value = True
+        client.connect()
+        client.client.read_input_registers.return_value = modbus_response([1234])
+        client.client.read_holding_registers.return_value = modbus_response([1])
+        client.read_all_registers()
+
+        # second refresh: input succeeds with new data, holding fails
+        client.client.read_input_registers.return_value = modbus_response([2000])
+        client.client.read_holding_registers.return_value = None
+        with patch("solaxx3.client.time.sleep"), pytest.raises(RegisterReadError):
+            client.read_all_registers()
+
+        assert client.read("grid_voltage").value == 123.4  # still the old snapshot
 
 
 class TestRead:
@@ -179,20 +215,27 @@ def test_list_register_names_returns_catalog_names(client):
 
 
 class TestSelfCorrectingSlaveParam:
-    def _client_guessing(self, wrong_guess: str) -> "SolaxX3":
-        """Build a client whose initial guess is deliberately wrong."""
+    @pytest.fixture
+    def client_guessing(self):
+        """Factory building a client whose initial keyword guess is wrong."""
 
-        mock_serial_client_cls = patch("solaxx3.client.ModbusSerialClient").start()
-        instance = mock_serial_client_cls.return_value
-        instance.connect.return_value = True
+        with patch("solaxx3.client.ModbusSerialClient") as serial_client_cls:
+            instance = serial_client_cls.return_value
+            instance.connect.return_value = True
 
-        with patch("solaxx3.client._guess_slave_param_name", return_value=wrong_guess):
-            c = SolaxX3(register_repository=make_repo(), device_id=7)
-        c.client = instance
-        c.connect()
-        return c
+            def build(wrong_guess: str) -> SolaxX3:
+                with patch(
+                    "solaxx3.client._guess_slave_param_name", return_value=wrong_guess
+                ):
+                    c = SolaxX3(register_repository=make_repo(), device_id=7)
+                c.client = instance
+                c.connect()
+                return c
 
-    def _strict_read_fn(self, accepted_kwarg: str, response):
+            yield build
+
+    @staticmethod
+    def _strict_read_fn(accepted_kwarg: str, response):
         def read_fn(**kwargs):
             if accepted_kwarg not in kwargs:
                 wrong_kwarg = "slave" if accepted_kwarg == "device_id" else "device_id"
@@ -205,31 +248,29 @@ class TestSelfCorrectingSlaveParam:
 
         return read_fn
 
-    def test_flips_from_device_id_to_slave_on_type_error(self):
-        client = self._client_guessing(wrong_guess="device_id")
-        strict_fn = self._strict_read_fn("slave", modbus_response([0] * 100))
+    def test_flips_from_device_id_to_slave_on_type_error(self, client_guessing):
+        client = client_guessing("device_id")
+        strict_fn = self._strict_read_fn("slave", modbus_response([0]))
         client.client.read_input_registers.side_effect = strict_fn
         client.client.read_holding_registers.side_effect = strict_fn
 
         client.read_all_registers()
 
         assert client._slave_param_name == "slave"
-        patch.stopall()
 
-    def test_flips_from_slave_to_device_id_on_type_error(self):
-        client = self._client_guessing(wrong_guess="slave")
-        strict_fn = self._strict_read_fn("device_id", modbus_response([0] * 100))
+    def test_flips_from_slave_to_device_id_on_type_error(self, client_guessing):
+        client = client_guessing("slave")
+        strict_fn = self._strict_read_fn("device_id", modbus_response([0]))
         client.client.read_input_registers.side_effect = strict_fn
         client.client.read_holding_registers.side_effect = strict_fn
 
         client.read_all_registers()
 
         assert client._slave_param_name == "device_id"
-        patch.stopall()
 
-    def test_correction_persists_across_later_calls(self):
-        client = self._client_guessing(wrong_guess="device_id")
-        strict_fn = self._strict_read_fn("slave", modbus_response([0] * 100))
+    def test_correction_persists_across_later_calls(self, client_guessing):
+        client = client_guessing("device_id")
+        strict_fn = self._strict_read_fn("slave", modbus_response([0]))
         client.client.read_input_registers.side_effect = strict_fn
         client.client.read_holding_registers.side_effect = strict_fn
 
@@ -239,23 +280,21 @@ class TestSelfCorrectingSlaveParam:
         # a second read should go straight to "slave" with no more TypeErrors
         client.read_all_registers()
         assert client._slave_param_name == "slave"
-        patch.stopall()
 
-    def test_unrelated_type_error_is_not_swallowed(self):
-        client = self._client_guessing(wrong_guess="device_id")
+    def test_unrelated_type_error_is_not_swallowed(self, client_guessing):
+        client = client_guessing("device_id")
 
         def broken_read_fn(**kwargs):
             raise TypeError("some unrelated bug, nothing to do with kwargs")
 
         client.client.read_input_registers.side_effect = broken_read_fn
-        client.client.read_holding_registers.return_value = modbus_response([0] * 100)
+        client.client.read_holding_registers.return_value = modbus_response([0])
 
         with patch("solaxx3.client.time.sleep"), pytest.raises(RegisterReadError):
             client.read_all_registers()
 
         # the guess was never "corrected" because this wasn't a keyword mismatch
         assert client._slave_param_name == "device_id"
-        patch.stopall()
 
 
 class TestRetry:
@@ -331,10 +370,14 @@ class TestRetry:
         client.client.read_input_registers.return_value = error_response
         client.client.read_holding_registers.return_value = modbus_response([1])
 
-        with patch("solaxx3.client.time.sleep") as mock_sleep, pytest.raises(RegisterReadError):
+        with (
+            patch("solaxx3.client.time.sleep") as mock_sleep,
+            pytest.raises(RegisterReadError),
+        ):
             client.read_all_registers()
 
-        # default retry_backoff_seconds=0.2, doubling: 0.2, 0.4 (2 sleeps for 3 attempts)
+        # default retry_backoff_seconds=0.2, doubling: 0.2, 0.4
+        # (2 sleeps for 3 attempts)
         assert [call.args[0] for call in mock_sleep.call_args_list] == [0.2, 0.4]
 
     def test_custom_retry_settings_are_respected(self):
@@ -354,7 +397,10 @@ class TestRetry:
             instance.read_input_registers.return_value = error_response
             instance.read_holding_registers.return_value = modbus_response([1])
 
-            with patch("solaxx3.client.time.sleep") as mock_sleep, pytest.raises(RegisterReadError):
+            with (
+                patch("solaxx3.client.time.sleep") as mock_sleep,
+                pytest.raises(RegisterReadError),
+            ):
                 c.read_all_registers()
 
             assert instance.read_input_registers.call_count == 5
