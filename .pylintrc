@@ -1,6 +1,7 @@
 [MASTER]
 max-line-length = 120
 output-format = colorized
+evaluation = 10.0
 
 [MESSAGES CONTROL]
 disable =
@@ -11,5 +12,10 @@ enable =
     unused-import,
     unused-variable,
 
+; [BASIC]
+
+; # Enforce PEP 8 style conventions
+; pep
+
 [FORMAT]
-max-module-lines = 4000
+max-module-lines=4000
