@@ -55,7 +55,7 @@ Every entry in `src/solaxx3/data/registers.json` has this shape:
 
 ```json
 "grid_voltage": {
-  "address": 0,
+  "address": "0x0000",
   "register_type": "input",
   "data_format": "uint16",
   "si_adj": 10,
@@ -70,7 +70,7 @@ Every entry in `src/solaxx3/data/registers.json` has this shape:
 
 | Field | Meaning | Notes |
 | --- | --- | --- |
-| **`address`** | Where this value starts in the inverter's register map (0-based, within its `register_type`'s address space). | Input and holding registers are separate address spaces - `address: 0` for an input register and `address: 0` for a holding register are two different physical locations. Taken directly from the inverter manufacturer's Modbus protocol document. |
+| **`address`** | Where this value starts in the inverter's register map (0-based, within its `register_type`'s address space), as a hexadecimal string such as `"0x0100"` (a plain integer is also accepted). | Input and holding registers are separate address spaces - `"0x0000"` for an input register and `"0x0000"` for a holding register are two different physical locations. Taken directly from the inverter manufacturer's Modbus protocol document. |
 | **`register_type`** | `"input"` or `"holding"` - which Modbus address space `address` refers to. | Determines whether the client uses function code `0x04` (input, read-only) or `0x03` (holding, read/write) to fetch it. Which category a given value belongs to is decided by the manufacturer and is not inferable from the value itself. |
 | **`data_format`** | One of `uint16`, `int16`, `uint32`, `int32`, `varchar`, `datetime`. Describes the shape of the data. | The `int`/`uint` naming does not by itself control sign decoding. See [section 5](#5-implementation-details). The fixed-size formats must have the matching `data_length` (checked at load time). |
 | **`si_adj`** | The scaling factor to divide the raw integer by, to get the value in `data_unit`. | Modbus registers only hold integers, so manufacturers preserve decimal precision by scaling: e.g. grid voltage transmitted as `2200` with `si_adj: 10` means `220.0 V`; a current transmitted in milliamps with `si_adj: 1000` converts to amps. The scale must be verified against the manufacturer's Modbus documentation. |
@@ -141,12 +141,13 @@ other invalid field (month 0, hour 24, ...) raises `RegisterDecodeError`.
 ```
 src/solaxx3/
 ├── __init__.py           Public API surface -- what "from solaxx3 import X" exposes.
-├── client.py              SolaxX3 -- Modbus I/O: connect, read (with retry/backoff), disconnect.
+├── client.py              SolaxX3 -- Modbus I/O: connect, snapshot, read (with retry/backoff), disconnect.
 ├── decoding.py            Pure functions: raw register words -> typed Python value.
 ├── models.py              RegisterInfo, RegisterReading -- the typed data shapes.
 ├── registers.py           RegisterRepository -- loads, validates, and serves the catalog.
 ├── schema.py              Validates registers.json's structure at load time.
 ├── exceptions.py          Every error this package can raise.
+├── legacy.py              Deprecated SolaxRegistersInfo shim for the pre-2.0 API.
 ├── py.typed               Marks the package as typed (PEP 561).
 ├── utils.py               join_msb_lsb / twos_complement -- the low-level binary math.
 └── data/
@@ -260,7 +261,7 @@ or importing the package interactively; see [section 8](#8-testing).
 
    ```json
    "battery_soc": {
-     "address": 20,
+     "address": "0x0014",
      "register_type": "input",
      "data_format": "uint16",
      "si_adj": 1,
@@ -313,7 +314,7 @@ pip install -e ".[dev]"   # required once -- see the src/ layout note in section
 pytest --cov=solaxx3
 ruff check .
 black --check .
-mypy src/solaxx3
+mypy
 ```
 
 The test suite is configured with `filterwarnings = error`, so a deprecation

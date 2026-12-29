@@ -30,15 +30,54 @@ Requires Python 3.9+ (tested on 3.9 - 3.15).
 ```python
 from solaxx3 import SolaxX3
 
-with SolaxX3(port="/dev/ttyUSB0", baudrate=115200) as inverter:
+inverter = SolaxX3(port="/dev/ttyUSB0", baudrate=115200).snapshot()
+
+voltage, unit = inverter.read("grid_voltage")
+print(f"Grid voltage: {voltage} {unit}")
+
+for name in inverter.list_register_names():
+    reading = inverter.read(name)
+    print(f"{name}: {reading.value} {reading.unit}")
+```
+
+`snapshot()` connects, reads every register and disconnects again. `read()`
+only decodes values from that in-memory snapshot, so it needs no connection:
+the serial port is held just for the time the inverter is actually being read,
+and is free for other programs afterwards. Call `snapshot()` again to refresh
+the values.
+
+To manage the connection yourself, use the context manager:
+
+```python
+with SolaxX3(port="/dev/ttyUSB0") as inverter:
     inverter.read_all_registers()
+# the port is closed here; inverter.read(...) still works on the loaded data
+```
 
-    voltage, unit = inverter.read("grid_voltage")
-    print(f"Grid voltage: {voltage} {unit}")
+Or connect and disconnect explicitly:
 
-    for name in inverter.list_register_names():
-        reading = inverter.read(name)
-        print(f"{name}: {reading.value} {reading.unit}")
+```python
+inverter = SolaxX3(port="/dev/ttyUSB0")
+if not inverter.connect():
+    raise RuntimeError("Could not connect to inverter")
+
+try:
+    inverter.read_all_registers()
+    reading = inverter.read("grid_voltage")
+finally:
+    inverter.disconnect()
+```
+
+## Logging
+
+`solaxx3` logs through the standard `logging` module under the `solaxx3`
+logger and never configures handlers itself. Retries and keyword fallbacks are
+reported at `WARNING`; to see them:
+
+```python
+import logging
+
+logging.basicConfig(level=logging.WARNING)
 ```
 
 ## Configuration
@@ -57,8 +96,21 @@ SolaxX3(
 
 ## Error handling
 
-All errors raised by this package subclass `solaxx3.SolaxX3Error`, so you can
-catch broadly or handle specific cases.
+Errors raised while loading a catalog, connecting and reading subclass
+`solaxx3.SolaxX3Error`, so you can catch broadly or handle specific cases.
+Invalid constructor arguments raise `ValueError`, and an unreadable catalog
+file raises `OSError`.
+
+```python
+from solaxx3 import SolaxX3, SolaxConnectionError, RegisterReadError
+
+try:
+    inverter = SolaxX3().snapshot()
+except SolaxConnectionError:
+    ...  # the serial port could not be opened
+except RegisterReadError:
+    ...  # the inverter didn't respond after retries
+```
 
 - `SolaxConnectionError` - The program cannot connect to the inverter.
 - `CatalogValidationError` - The catalog is invalid in some way.

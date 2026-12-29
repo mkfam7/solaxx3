@@ -76,6 +76,9 @@ class CatalogValidationError(SolaxX3Error):
         details = "\n".join(f"  - {error}" for error in errors)
         super().__init__(f"Register catalog failed validation:\n{details}")
 
+    def __reduce__(self) -> tuple[type[CatalogValidationError], tuple[list[str]]]:
+        return (type(self), (self.errors,))  # keeps the exception picklable
+
 
 class RegisterValueOutOfRangeError(SolaxX3Error):
     """Raised when a decoded value falls outside its register's sanity range.

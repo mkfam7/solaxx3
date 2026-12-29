@@ -25,6 +25,16 @@ FIXED_DATA_LENGTHS: dict[str, int] = {
 }
 
 
+def _parse_address(name: str, address: int | str) -> int:
+    if not isinstance(address, str):
+        return address
+    if not address.lower().startswith("0x"):
+        raise ValueError(
+            f"Register {name!r}: address string must start with '0x', got {address!r}"
+        )
+    return int(address, 16)
+
+
 @dataclass(frozen=True)
 class RegisterInfo:
     """Immutable description of a single Modbus register.
@@ -93,10 +103,18 @@ class RegisterInfo:
 
     @classmethod
     def from_dict(cls, name: str, data: Mapping[str, Any]) -> RegisterInfo:
+        """Build a :class:`RegisterInfo` from one catalog entry.
+
+        ``address`` is an integer or a hexadecimal string such as ``"0x0100"``.
+
+        Raises:
+            ValueError: if a field is missing or invalid.
+        """
+
         try:
             return cls(
                 name=name,
-                address=data["address"],
+                address=_parse_address(name, data["address"]),
                 register_type=data["register_type"],
                 data_format=data["data_format"],
                 data_length=data["data_length"],

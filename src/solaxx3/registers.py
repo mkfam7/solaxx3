@@ -23,7 +23,7 @@ from .schema import validate_catalog
 _DEFAULT_DATA_FILE = "registers.json"
 
 
-def _parse_catalog_json(text: str) -> Any:
+def _parse_catalog_json(text: str, source: str) -> Any:
     """Parse catalog JSON, turning every kind of syntax problem into a
     :class:`CatalogValidationError`.
 
@@ -37,7 +37,7 @@ def _parse_catalog_json(text: str) -> Any:
     def collect_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         counts = Counter(key for key, _ in pairs)
         duplicates.extend(
-            f"duplicate key {key!r} (defined {count} times)"
+            f"{source}: duplicate key {key!r} (defined {count} times)"
             for key, count in counts.items()
             if count > 1
         )
@@ -45,8 +45,8 @@ def _parse_catalog_json(text: str) -> Any:
 
     try:
         raw = json.loads(text, object_pairs_hook=collect_duplicates)
-    except json.JSONDecodeError as exc:
-        raise CatalogValidationError([f"invalid JSON: {exc}"]) from exc
+    except ValueError as exc:  # includes json.JSONDecodeError
+        raise CatalogValidationError([f"{source}: invalid JSON: {exc}"]) from exc
 
     if duplicates:
         raise CatalogValidationError(duplicates)
@@ -64,13 +64,17 @@ class RegisterRepository:
         """Build a repository from a JSON file on disk.
 
         Raises:
-            CatalogValidationError: if the file is not valid JSON or does not
+            OSError: if the file cannot be read.
+            CatalogValidationError: if the file is not UTF-8 JSON or does not
                 match the catalog schema.
         """
 
-        return cls._from_raw(
-            _parse_catalog_json(Path(path).read_text(encoding="utf-8"))
-        )
+        source = os.fspath(path)
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise CatalogValidationError([f"{source}: not UTF-8: {exc}"]) from exc
+        return cls._from_raw(_parse_catalog_json(text, source), source)
 
     @classmethod
     def from_package_data(cls) -> RegisterRepository:
@@ -82,13 +86,15 @@ class RegisterRepository:
             .joinpath(_DEFAULT_DATA_FILE)
             .read_text(encoding="utf-8")
         )
-        return cls._from_raw(_parse_catalog_json(raw_text))
+        return cls._from_raw(
+            _parse_catalog_json(raw_text, _DEFAULT_DATA_FILE), _DEFAULT_DATA_FILE
+        )
 
     @classmethod
-    def _from_raw(cls, raw: Any) -> RegisterRepository:
+    def _from_raw(cls, raw: Any, source: str) -> RegisterRepository:
         errors = validate_catalog(raw)
         if errors:
-            raise CatalogValidationError(errors)
+            raise CatalogValidationError([f"{source}: {error}" for error in errors])
 
         registers = {
             name: RegisterInfo.from_dict(name, data) for name, data in raw.items()

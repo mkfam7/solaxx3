@@ -85,3 +85,18 @@ def test_is_integer_is_true_only_for_numeric_formats(data_format, is_integer):
     length = {"uint32": 2, "int32": 2, "datetime": 6}.get(data_format, 1)
     info = RegisterInfo(**make_kwargs(data_format=data_format, data_length=length))
     assert info.is_integer is is_integer
+
+
+def test_from_dict_parses_hex_string_address():
+    data = make_kwargs()
+    del data["name"]
+    data["address"] = "0x0100"
+    assert RegisterInfo.from_dict("test_register", data).address == 256
+
+
+def test_from_dict_rejects_an_address_string_without_0x():
+    data = make_kwargs()
+    del data["name"]
+    data["address"] = "12"
+    with pytest.raises(ValueError, match="must start with '0x'"):
+        RegisterInfo.from_dict("test_register", data)

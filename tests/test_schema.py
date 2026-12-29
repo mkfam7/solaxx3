@@ -1,3 +1,5 @@
+import pytest
+
 from solaxx3.schema import validate_catalog
 
 VALID_ENTRY = {
@@ -35,7 +37,7 @@ def test_missing_required_field_is_reported():
 
 
 def test_wrong_type_is_reported():
-    entry = dict(VALID_ENTRY, address="not-an-int")
+    entry = dict(VALID_ENTRY, address=1.5)
     errors = validate_catalog({"grid_voltage": entry})
     assert any("grid_voltage.address" in e and "expected type" in e for e in errors)
 
@@ -105,3 +107,19 @@ def test_varchar_may_have_any_length():
 def test_all_problems_are_collected_in_one_pass():
     entry = dict(VALID_ENTRY, si_adj=0, data_length=2)
     assert len(validate_catalog({"x": entry})) == 2
+
+
+@pytest.mark.parametrize("address", [0, 256, "0x0100", "0xaB"])
+def test_integer_and_hex_string_addresses_are_accepted(address):
+    assert validate_catalog({"x": dict(VALID_ENTRY, address=address)}) == []
+
+
+@pytest.mark.parametrize("address", ["12", "0x", "-0x1", "0x1G", "not-an-int"])
+def test_malformed_address_string_is_reported(address):
+    errors = validate_catalog({"x": dict(VALID_ENTRY, address=address)})
+    assert any("x.address" in e and "does not match pattern" in e for e in errors)
+
+
+def test_boolean_is_not_accepted_as_a_number():
+    errors = validate_catalog({"x": dict(VALID_ENTRY, si_adj=True)})
+    assert any("x.si_adj" in e and "expected type" in e for e in errors)

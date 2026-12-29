@@ -1,6 +1,8 @@
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pymodbus.exceptions import ModbusIOException
 
 from solaxx3.client import SolaxX3, _guess_slave_param_name
 from solaxx3.exceptions import (
@@ -100,6 +102,11 @@ class TestConnect:
         assert client.connect() is False
         assert client.connected is False
 
+    def test_connect_does_not_swallow_programming_errors(self, client):
+        client.client.connect.side_effect = TypeError("bug")
+        with pytest.raises(TypeError):
+            client.connect()
+
     def test_disconnect_closes_client_and_clears_connected_flag(self, client):
         client.client.connect.return_value = True
         client.connect()
@@ -177,6 +184,55 @@ class TestReadAllRegisters:
             client.read_all_registers()
 
         assert client.read("grid_voltage").value == 123.4  # still the old snapshot
+
+
+class TestSnapshot:
+    @staticmethod
+    def _inverter_responds(client):
+        client.client.connect.return_value = True
+        client.client.read_input_registers.return_value = modbus_response([1234])
+        client.client.read_holding_registers.return_value = modbus_response([1])
+
+    def test_loads_registers_and_closes_the_connection(self, client):
+        self._inverter_responds(client)
+
+        client.snapshot()
+
+        assert not client.connected
+        client.client.close.assert_called_once()
+        assert client.read("grid_voltage").value == 123.4
+
+    def test_returns_self_for_chaining(self, client):
+        self._inverter_responds(client)
+
+        assert client.snapshot() is client
+
+    def test_raises_if_the_connection_cannot_be_established(self, client):
+        client.client.connect.return_value = False
+
+        with pytest.raises(SolaxConnectionError):
+            client.snapshot()
+
+        client.client.read_input_registers.assert_not_called()
+
+    def test_closes_the_connection_even_if_reading_fails(self, client):
+        client.client.connect.return_value = True
+        client.client.read_input_registers.return_value = None
+
+        with pytest.raises(RegisterReadError):
+            client.snapshot()
+
+        assert not client.connected
+        client.client.close.assert_called_once()
+
+    def test_leaves_a_connection_opened_by_the_caller_open(self, client):
+        self._inverter_responds(client)
+        client.connect()
+
+        client.snapshot()
+
+        assert client.connected
+        client.client.close.assert_not_called()
 
 
 class TestRead:
@@ -290,7 +346,7 @@ class TestSelfCorrectingSlaveParam:
         client.client.read_input_registers.side_effect = broken_read_fn
         client.client.read_holding_registers.return_value = modbus_response([0])
 
-        with patch("solaxx3.client.time.sleep"), pytest.raises(RegisterReadError):
+        with patch("solaxx3.client.time.sleep"), pytest.raises(TypeError):
             client.read_all_registers()
 
         # the guess was never "corrected" because this wasn't a keyword mismatch
@@ -338,6 +394,21 @@ class TestRetry:
 
         client.client.read_input_registers.side_effect = [
             OSError("serial glitch"),
+            modbus_response([1234]),
+        ]
+        client.client.read_holding_registers.return_value = modbus_response([1])
+
+        with patch("solaxx3.client.time.sleep"):
+            client.read_all_registers()
+
+        assert client.client.read_input_registers.call_count == 2
+
+    def test_recovers_after_a_pymodbus_exception(self, client):
+        client.client.connect.return_value = True
+        client.connect()
+
+        client.client.read_input_registers.side_effect = [
+            ModbusIOException("no response received"),
             modbus_response([1234]),
         ]
         client.client.read_holding_registers.return_value = modbus_response([1])
@@ -405,3 +476,62 @@ class TestRetry:
 
             assert instance.read_input_registers.call_count == 5
             assert mock_sleep.call_count == 4
+
+
+def test_reads_every_block_of_a_large_catalog():
+    # 250 registers need three requests (100 + 100 + 50)
+    last = RegisterInfo(
+        name="last",
+        address=249,
+        register_type="input",
+        data_format="uint16",
+        data_length=1,
+        signed=False,
+        si_adj=1,
+        data_unit="N/A",
+        description="Last register",
+    )
+
+    def read_fn(address, count, **_):
+        return modbus_response(list(range(address, address + count)))
+
+    with patch("solaxx3.client.ModbusSerialClient") as serial_client_cls:
+        serial_client = serial_client_cls.return_value
+        serial_client.read_input_registers.side_effect = read_fn
+        serial_client.read_holding_registers.side_effect = read_fn
+        inverter = SolaxX3(register_repository=RegisterRepository({"last": last}))
+        inverter.snapshot()
+
+    assert serial_client.read_input_registers.call_count == 3
+    assert inverter.read("last").value == 249
+
+
+def test_an_empty_custom_repository_is_not_replaced_by_the_default():
+    with patch("solaxx3.client.ModbusSerialClient"):
+        inverter = SolaxX3(register_repository=RegisterRepository({}))
+    assert inverter.list_register_names() == []
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"stopbits": 0}, "stopbits"),
+        ({"stopbits": 3}, "stopbits"),
+        ({"retry_backoff_seconds": -1}, "retry_backoff_seconds"),
+    ],
+)
+def test_invalid_constructor_arguments_are_rejected(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        SolaxX3(**kwargs)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="termios is POSIX only")
+def test_an_unplugged_serial_adapter_is_reported_as_a_read_error(client):
+    import termios
+
+    client.client.connect.return_value = True
+    client.connect()
+    client.client.read_input_registers.side_effect = termios.error(5, "I/O error")
+
+    with patch("solaxx3.client.time.sleep"), pytest.raises(RegisterReadError):
+        client.read_all_registers()

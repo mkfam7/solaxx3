@@ -48,7 +48,11 @@ def decode_register_value(
         return value
     if register_info.is_string:
         return _decode_string(register_info, raw_words)
-    return _decode_datetime(register_info, raw_words)
+    if register_info.is_datetime:
+        return _decode_datetime(register_info, raw_words)
+    raise RegisterDecodeError(
+        f"{register_info.name}: unsupported data_format {register_info.data_format!r}"
+    )
 
 
 def _check_range(register_info: RegisterInfo, value: float) -> None:

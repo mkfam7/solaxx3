@@ -1,14 +1,18 @@
-from solaxx3 import SolaxX3
+from solaxx3 import SolaxX3, SolaxX3Error
 
-PORT = "/dev/ttyUSB0"
-BAUDRATE = 115200
+# adjust the serial port and baud rate as necessary
+inverter = SolaxX3(port="/dev/ttyUSB0", baudrate=115200)
 
-with SolaxX3(port=PORT, baudrate=BAUDRATE) as inverter:
-    inverter.read_all_registers()
+try:
+    inverter.snapshot()
+except SolaxX3Error as exc:
+    raise SystemExit(f"Could not read the inverter: {exc}") from exc
 
 for name in inverter.list_register_names():
-    value, unit = inverter.read(name)
-    print(f"{name}: {value} {unit}")
-
-battery_temperature = inverter.read("temperature_battery")
-print(f"\n\nBattery temperature: {battery_temperature.value}")
+    try:
+        value, unit = inverter.read(name)
+    except SolaxX3Error as exc:
+        # one implausible register must not stop the whole listing
+        print(f"{name}: {exc}")
+    else:
+        print(f"{name}: {value} {unit}")

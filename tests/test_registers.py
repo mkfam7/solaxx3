@@ -111,4 +111,33 @@ def test_invalid_json_is_reported_as_catalog_validation_error(tmp_path):
     with pytest.raises(CatalogValidationError) as exc_info:
         RegisterRepository.from_json_file(catalog_file)
 
-    assert exc_info.value.errors[0].startswith("invalid JSON")
+    assert exc_info.value.errors[0].startswith(f"{catalog_file}: invalid JSON")
+
+
+def test_non_utf8_catalog_is_reported_as_catalog_validation_error(tmp_path):
+    catalog_file = tmp_path / "latin1.json"
+    catalog_file.write_bytes(b'{"\xff": 1}')
+
+    with pytest.raises(CatalogValidationError, match="not UTF-8"):
+        RegisterRepository.from_json_file(catalog_file)
+
+
+def test_schema_errors_name_the_file(tmp_path):
+    catalog_file = tmp_path / "incomplete.json"
+    catalog_file.write_text('{"a": {}}')
+
+    with pytest.raises(CatalogValidationError) as exc_info:
+        RegisterRepository.from_json_file(catalog_file)
+
+    assert all(e.startswith(str(catalog_file)) for e in exc_info.value.errors)
+
+
+@pytest.mark.parametrize("register_type", ["input", "holding"])
+def test_bundled_catalog_registers_do_not_overlap(register_type):
+    repo = default_repository()
+    infos = sorted(
+        (repo.get(name) for name in repo.list_names_by_type(register_type)),
+        key=lambda info: info.address,
+    )
+    for current, following in zip(infos, infos[1:]):
+        assert current.end_address <= following.address, (current.name, following.name)

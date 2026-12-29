@@ -33,3 +33,17 @@ Full rewrite for production readiness.
 - `registers.json` (or any custom catalog file) is now validated against a schema before being parsed into
   `RegisterInfo` objects.
 - Decoding failures raise the new `RegisterDecodeError`.
+- Added `SolaxX3.snapshot()`: connects, reads all registers and disconnects, so the serial port is held only while
+  the inverter is being read.
+- Catalog addresses may be written as hexadecimal strings (`"0x0100"`); the bundled catalog now uses them. Integers
+  are still accepted.
+- The package ships a `py.typed` marker and adds a `NullHandler` to its logger.
+
+### Other fixes
+
+- The grid voltage and grid frequency sanity bounds now accept 0 (grid off), and the PV voltage upper bound is 1000 V.
+- Only communication errors are retried; programming errors propagate at once. A `termios.error` from a disconnected
+  serial adapter counts as a communication error.
+- An empty custom register repository is no longer silently replaced by the bundled one.
+- `stopbits` other than 1 or 2 and a negative `retry_backoff_seconds` are rejected.
+- Catalog errors name the file, a non-UTF-8 catalog raises `CatalogValidationError`, and that exception can be pickled.

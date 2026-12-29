@@ -44,6 +44,7 @@ dev = [
     "black>=24.0",
     "ruff>=0.4",
     "mypy>=1.8",
+    "build>=1.0",
 ]
 
 [tool.setuptools.packages.find]
@@ -58,8 +59,17 @@ solaxx3 = ["data/*.json", "py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
 # surface deprecations early, so new Python releases don't break us silently
 filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["solaxx3"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
 
 [tool.black]
 line-length = 88
@@ -74,6 +84,10 @@ select = ["E", "F", "W", "I", "B", "UP"]
 [tool.mypy]
 # mypy itself can only target 3.10+; the code is run-tested on 3.9 as well
 python_version = "3.10"
-disallow_untyped_defs = true
-warn_unused_ignores = true
-warn_return_any = true
+strict = true
+files = ["src/solaxx3"]
+
+[[tool.mypy.overrides]]
+# older pymodbus releases don't annotate ``connect`` and ``close``
+module = "solaxx3.client"
+disallow_untyped_calls = false

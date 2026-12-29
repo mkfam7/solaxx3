@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 import time
-from typing import Any, Callable, Literal, TypeVar
+from collections.abc import Callable
+from types import TracebackType
+from typing import Any, Literal, TypeVar
 
 from pymodbus import __version__ as pymodbus_version
 from pymodbus.client import ModbusSerialClient
+from pymodbus.exceptions import ModbusException
 
 from .decoding import decode_register_value
 from .exceptions import (
@@ -22,6 +26,16 @@ from .registers import RegisterRepository, default_repository
 logger = logging.getLogger(__name__)
 
 _MAX_REGISTERS_PER_REQUEST = 100
+
+# Communication failures: retried when reading, reported as a failed
+# connection when connecting. Anything else is a bug and must propagate.
+_COMMUNICATION_ERRORS: tuple[type[Exception], ...] = (ModbusException, OSError)
+if sys.platform != "win32":
+    import termios
+
+    # pyserial lets termios.error, which is not an OSError, escape when a
+    # serial device disappears (for example an unplugged USB adapter).
+    _COMMUNICATION_ERRORS += (termios.error,)
 
 _SolaxX3T = TypeVar("_SolaxX3T", bound="SolaxX3")
 
@@ -78,10 +92,18 @@ class SolaxX3:
     ) -> None:
         if max_retries < 1:
             raise ValueError(f"max_retries must be >= 1, got {max_retries}")
+        if retry_backoff_seconds < 0:
+            raise ValueError(
+                f"retry_backoff_seconds must be >= 0, got {retry_backoff_seconds}"
+            )
+        if stopbits not in (1, 2):
+            raise ValueError(f"stopbits must be 1 or 2, got {stopbits}")
 
         self._port = port
         self._device_id = device_id
-        self._registers = register_repository or default_repository()
+        self._registers = (
+            default_repository() if register_repository is None else register_repository
+        )
         self._slave_param_name = _guess_slave_param_name(pymodbus_version)
         self._max_retries = max_retries
         self._retry_backoff_seconds = retry_backoff_seconds
@@ -107,12 +129,15 @@ class SolaxX3:
 
     def __enter__(self: _SolaxX3T) -> _SolaxX3T:
         if not self.connect():
-            raise SolaxConnectionError(
-                f"Could not connect to the inverter on {self._port}"
-            )
+            raise self._connection_error()
         return self
 
-    def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
         self.disconnect()
 
     def connect(self) -> bool:
@@ -120,7 +145,7 @@ class SolaxX3:
 
         try:
             self._connected = self.client.connect()
-        except Exception:
+        except _COMMUNICATION_ERRORS:
             logger.exception("Failed to connect to inverter on %s", self.client)
             self._connected = False
 
@@ -135,6 +160,38 @@ class SolaxX3:
         self.client.close()
         self._connected = False
 
+    def snapshot(self: _SolaxX3T) -> _SolaxX3T:
+        """Load a snapshot of every register, holding the connection only while reading.
+
+        Connects, calls :meth:`read_all_registers` and disconnects again, so
+        the serial port is free as soon as the data has been fetched.
+        Afterwards :meth:`read` serves values from the in-memory snapshot
+        and needs no connection. Call again to refresh the snapshot.
+
+        If the client is already connected, that connection is used and left
+        open: only a connection opened here is closed here.
+
+        Returns:
+            ``self``, so calls can be chained:
+            ``SolaxX3(...).snapshot().read("grid_voltage")``.
+
+        Raises:
+            SolaxConnectionError: if the connection cannot be established.
+            RegisterReadError: if reading the registers fails.
+        """
+
+        owns_connection = not self._connected
+        if owns_connection and not self.connect():
+            raise self._connection_error()
+
+        try:
+            self.read_all_registers()
+        finally:
+            if owns_connection:
+                self.disconnect()
+
+        return self
+
     def read_all_registers(self) -> None:
         """Read every known input and holding register from the inverter.
 
@@ -147,6 +204,8 @@ class SolaxX3:
                 "Not connected to the inverter. Call connect() first."
             )
 
+        # Read both blocks before storing either, so a failure part-way
+        # through never leaves a mix of fresh and stale register data.
         input_values = self._read_register_block(
             "input", self.client.read_input_registers
         )
@@ -188,6 +247,11 @@ class SolaxX3:
 
         return self._registers.list_names()
 
+    def _connection_error(self) -> SolaxConnectionError:
+        return SolaxConnectionError(
+            f"Could not connect to the inverter on {self._port}"
+        )
+
     def _read_register_block(
         self, register_type: RegisterType, read_fn: Callable[..., Any]
     ) -> list[int]:
@@ -213,12 +277,14 @@ class SolaxX3:
     ) -> list[int]:
         """Read one block, retrying transient failures with exponential backoff.
 
-        A "transient failure" is an exception raised by pymodbus itself (e.g.
-        a serial timeout), a Modbus error response (``response.isError()``),
-        or a response carrying fewer registers than requested (which would
-        silently shift every later address) -- all are common on noisy RS485
-        links and usually succeed on the next attempt. Raises
-        :class:`RegisterReadError` only once every attempt has failed.
+        A "transient failure" is a communication exception (see
+        ``_COMMUNICATION_ERRORS``, e.g. a serial timeout), a Modbus error
+        response (``response.isError()``), or a response carrying fewer
+        registers than requested (which would silently shift every later
+        address) -- all are common on noisy RS485 links and usually succeed on
+        the next attempt. Raises :class:`RegisterReadError` only once every
+        attempt has failed.
+        Other exceptions, such as a ``TypeError``, are bugs and propagate.
         """
 
         last_error: object = None
@@ -226,7 +292,7 @@ class SolaxX3:
         for attempt in range(1, self._max_retries + 1):
             try:
                 response = self._call_read(read_fn, address, block_size)
-            except Exception as exc:  # pymodbus raises various exception types
+            except _COMMUNICATION_ERRORS as exc:
                 last_error = exc
             else:
                 last_error = _describe_response_problem(response, block_size)

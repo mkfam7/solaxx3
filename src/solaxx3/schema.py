@@ -16,6 +16,7 @@ deep inside decoding.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .models import FIXED_DATA_LENGTHS
@@ -33,7 +34,12 @@ REGISTER_ENTRY_SCHEMA: dict[str, Any] = {
         "description",
     ],
     "properties": {
-        "address": {"type": "integer", "minimum": 0},
+        # an integer, or a hex string such as "0x0100" as used in Modbus documents
+        "address": {
+            "type": ["integer", "string"],
+            "minimum": 0,
+            "pattern": r"0x[0-9A-Fa-f]+",
+        },
         "register_type": {"type": "string", "enum": ["input", "holding"]},
         "data_format": {
             "type": "string",
@@ -71,9 +77,10 @@ def _validate_instance(instance: Any, schema: dict[str, Any], path: str) -> list
     errors: list[str] = []
 
     expected_type = schema.get("type")
-    if expected_type and not _type_matches(instance, expected_type):
+    types = [expected_type] if isinstance(expected_type, str) else expected_type
+    if types and not any(_type_matches(instance, t) for t in types):
         errors.append(
-            f"{path}: expected type '{expected_type}', got "
+            f"{path}: expected type '{' or '.join(types)}', got "
             f"'{type(instance).__name__}' ({instance!r})"
         )
         return errors  # further structural checks would be meaningless
@@ -100,8 +107,13 @@ def _validate_instance(instance: Any, schema: dict[str, Any], path: str) -> list
     if enum is not None and instance not in enum:
         errors.append(f"{path}: {instance!r} is not one of {enum}")
 
+    pattern = schema.get("pattern")
+    if isinstance(instance, str) and pattern is not None:
+        if not re.fullmatch(pattern, instance):
+            errors.append(f"{path}: {instance!r} does not match pattern {pattern!r}")
+
     minimum = schema.get("minimum")
-    if minimum is not None and instance < minimum:
+    if minimum is not None and not isinstance(instance, str) and instance < minimum:
         errors.append(f"{path}: {instance} is below minimum {minimum}")
 
     return errors
