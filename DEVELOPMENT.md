@@ -9,10 +9,10 @@ This document describes the internal design and behavior of `solaxx3`module.
 - [1. Data flow: register to value](#1-data-flow-register-to-value)
 - [2. Register catalog field reference](#2-register-catalog-field-reference)
 - [3. Data formats](#3-data-formats)
-  - [`uint16` / `int16`](#uint16--int16)
-  - [`uint32` / `int32`](#uint32--int32)
-  - [`varchar`](#varchar)
-  - [`datetime`](#datetime)
+    - [`uint16` / `int16`](#uint16--int16)
+    - [`uint32` / `int32`](#uint32--int32)
+    - [`varchar`](#varchar)
+    - [`datetime`](#datetime)
 - [4. Project structure](#4-project-structure)
 - [5. Implementation details](#5-implementation-details)
 - [6. Adding a new register](#6-adding-a-new-register)
@@ -68,17 +68,17 @@ Every entry in `src/solaxx3/data/registers.json` has this shape:
 }
 ```
 
-| Field | Meaning | Notes |
-| --- | --- | --- |
-| **`address`** | Where this value starts in the inverter's register map (0-based, within its `register_type`'s address space), as a hexadecimal string such as `"0x0100"` (a plain integer is also accepted). | Input and holding registers are separate address spaces - `"0x0000"` for an input register and `"0x0000"` for a holding register are two different physical locations. Taken directly from the inverter manufacturer's Modbus protocol document. |
-| **`register_type`** | `"input"` or `"holding"` - which Modbus address space `address` refers to. | Determines whether the client uses function code `0x04` (input, read-only) or `0x03` (holding, read/write) to fetch it. Which category a given value belongs to is decided by the manufacturer and is not inferable from the value itself. |
-| **`data_format`** | One of `uint16`, `int16`, `uint32`, `int32`, `varchar`, `datetime`. Describes the shape of the data. | The `int`/`uint` naming does not by itself control sign decoding. See [section 5](#5-implementation-details). The fixed-size formats must have the matching `data_length` (checked at load time). |
-| **`si_adj`** | The scaling factor to divide the raw integer by, to get the value in `data_unit`. | Modbus registers only hold integers, so manufacturers preserve decimal precision by scaling: e.g. grid voltage transmitted as `2200` with `si_adj: 10` means `220.0 V`; a current transmitted in milliamps with `si_adj: 1000` converts to amps. The scale must be verified against the manufacturer's Modbus documentation. |
-| **`signed`** | Whether the raw integer is interpreted as two's-complement signed. | This field controls sign handling during decoding (see [section 5](#5-implementation-details)). An incorrect value causes negative readings (e.g. battery discharge current) to decode as large positive numbers. |
-| **`data_unit`** | The unit string after scaling: `"V"`, `"A"`, `"Hz"`, `"°C"`, `"%"`, `"Wh"`, etc. | Metadata for display only; has no effect on decoding. |
-| **`data_length`** | Number of consecutive 16-bit registers this value occupies. | `1` for `uint16`/`int16`; `2` for `uint32`/`int32`; for `varchar`, the number of registers (each holds 2 ASCII characters, see [section 3](#3-data-formats)); `6` for `datetime` (one register per field: sec, minute, hour, day, month, year). An incorrect value truncates strings/datetime fields or misaligns subsequent registers when offsets are computed manually. |
-| **`description`** | Human-readable explanation of what this register represents. | Free text, sourced from the manufacturer's documentation where possible. |
-| **`min_value`** / **`max_value`** *(optional)* | Sanity bounds checked against the decoded value (after `si_adj` is applied), used to catch corrupted reads. | Not a substitute for real grid-code or hardware-spec limits - deliberately generous tripwires, not certified operating ranges. Only a small number of registers currently have these set. An unset bound is never checked. |
+| Field                                          | Meaning                                                                                                                                                                                      | Notes                                                                                                                                                                                                                                                                                                                                                                      |
+|------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **`address`**                                  | Where this value starts in the inverter's register map (0-based, within its `register_type`'s address space), as a hexadecimal string such as `"0x0100"` (a plain integer is also accepted). | Input and holding registers are separate address spaces - `"0x0000"` for an input register and `"0x0000"` for a holding register are two different physical locations. Taken directly from the inverter manufacturer's Modbus protocol document.                                                                                                                           |
+| **`register_type`**                            | `"input"` or `"holding"` - which Modbus address space `address` refers to.                                                                                                                   | Determines whether the client uses function code `0x04` (input, read-only) or `0x03` (holding, read/write) to fetch it. Which category a given value belongs to is decided by the manufacturer and is not inferable from the value itself.                                                                                                                                 |
+| **`data_format`**                              | One of `uint16`, `int16`, `uint32`, `int32`, `varchar`, `datetime`. Describes the shape of the data.                                                                                         | The `int`/`uint` naming does not by itself control sign decoding. See [section 5](#5-implementation-details). The fixed-size formats must have the matching `data_length` (checked at load time).                                                                                                                                                                          |
+| **`si_adj`**                                   | The scaling factor to divide the raw integer by, to get the value in `data_unit`.                                                                                                            | Modbus registers only hold integers, so manufacturers preserve decimal precision by scaling: e.g. grid voltage transmitted as `2200` with `si_adj: 10` means `220.0 V`; a current transmitted in milliamps with `si_adj: 1000` converts to amps. The scale must be verified against the manufacturer's Modbus documentation.                                               |
+| **`signed`**                                   | Whether the raw integer is interpreted as two's-complement signed.                                                                                                                           | This field controls sign handling during decoding (see [section 5](#5-implementation-details)). An incorrect value causes negative readings (e.g. battery discharge current) to decode as large positive numbers.                                                                                                                                                          |
+| **`data_unit`**                                | The unit string after scaling: `"V"`, `"A"`, `"Hz"`, `"°C"`, `"%"`, `"Wh"`, etc.                                                                                                             | Metadata for display only; has no effect on decoding.                                                                                                                                                                                                                                                                                                                      |
+| **`data_length`**                              | Number of consecutive 16-bit registers this value occupies.                                                                                                                                  | `1` for `uint16`/`int16`; `2` for `uint32`/`int32`; for `varchar`, the number of registers (each holds 2 ASCII characters, see [section 3](#3-data-formats)); `6` for `datetime` (one register per field: sec, minute, hour, day, month, year). An incorrect value truncates strings/datetime fields or misaligns subsequent registers when offsets are computed manually. |
+| **`description`**                              | Human-readable explanation of what this register represents.                                                                                                                                 | Free text, sourced from the manufacturer's documentation where possible.                                                                                                                                                                                                                                                                                                   |
+| **`min_value`** / **`max_value`** *(optional)* | Sanity bounds checked against the decoded value (after `si_adj` is applied), used to catch corrupted reads.                                                                                  | Not a substitute for real grid-code or hardware-spec limits - deliberately generous tripwires, not certified operating ranges. Only a small number of registers currently have these set. An unset bound is never checked.                                                                                                                                                 |
 
 ---
 
@@ -107,8 +107,8 @@ not `0x00020001`. This is Solax's convention; other manufacturers commonly
 use the opposite order, so it must be verified per device family if this
 package is adapted for a different inverter line.
 
-If `signed` is `true`, two's complement is applied over the full 32 bits
-(`data_length * 16`) after joining, then the result is scaled by `si_adj`.
+If `signed` is `true`, two's complement is applied over the full 32 bits (`data_length * 16`) after joining, then the
+result is scaled by `si_adj`.
 
 ### `varchar`
 
@@ -162,8 +162,8 @@ tests/
 
 ### `data_format`'s `int`/`uint` naming does not control sign decoding
 
-`RegisterInfo.is_integer` is `True` for all four numeric formats
-(`uint16`, `int16`, `uint32`, `int32`). `data_format` therefore only
+`RegisterInfo.is_integer` is `True` for all four numeric formats (`uint16`, `int16`, `uint32`, `int32`). `data_format`
+therefore only
 distinguishes integer vs. string vs. datetime during decoding, not signed
 vs. unsigned. **The `signed` field is what determines whether two's
 complement is applied.**
@@ -197,8 +197,8 @@ and any future rename, none of which the version guess alone can cover.
 
 ### Retries happen per register block, not per `read_all_registers()` call
 
-`read_all_registers()` reads in blocks of up to 100 registers
-(`_MAX_REGISTERS_PER_REQUEST`). If block 3 of 5 fails, only block 3 is
+`read_all_registers()` reads in blocks of up to 100 registers (`_MAX_REGISTERS_PER_REQUEST`). If block 3 of 5 fails,
+only block 3 is
 retried; blocks 1, 2, 4, 5 are not re-fetched. Worst case, a single call
 can generate `num_blocks * max_retries` Modbus requests, not just
 `max_retries`.
@@ -230,16 +230,17 @@ cannot be mutated by one caller in a way that would be visible to others.
 ### Adding a field to the JSON schema is two edits, not one
 
 `schema.py`'s `REGISTER_ENTRY_SCHEMA` has `"additionalProperties": False`
+
 - any key in `registers.json` not listed in `properties` fails validation
-at load time. Rules that span several fields (`min_value <= max_value`,
-`si_adj != 0`, `data_length` matching a fixed-size `data_format`) live in
-`_validate_cross_field_rules`; duplicate keys and malformed JSON are reported
-by `registers._parse_catalog_json`. All of them raise
-`CatalogValidationError`. Adding a new field to `RegisterInfo` (in `models.py`) that
-should be settable from JSON requires also adding it to
-`REGISTER_ENTRY_SCHEMA["properties"]` in `schema.py`, or every catalog
-file (including the bundled one, the moment the new field is used) fails
-to load with `CatalogValidationError`.
+  at load time. Rules that span several fields (`min_value <= max_value`,
+  `si_adj != 0`, `data_length` matching a fixed-size `data_format`) live in
+  `_validate_cross_field_rules`; duplicate keys and malformed JSON are reported
+  by `registers._parse_catalog_json`. All of them raise
+  `CatalogValidationError`. Adding a new field to `RegisterInfo` (in `models.py`) that
+  should be settable from JSON requires also adding it to
+  `REGISTER_ENTRY_SCHEMA["properties"]` in `schema.py`, or every catalog
+  file (including the bundled one, the moment the new field is used) fails
+  to load with `CatalogValidationError`.
 
 ### `src/` layout requires an editable install
 
@@ -319,21 +320,20 @@ mypy
 
 The test suite is configured with `filterwarnings = error`, so a deprecation
 warning from Python or a dependency fails the run instead of going unnoticed.
-The code is supported and tested on Python 3.9 - 3.15. mypy can only target
-3.10+, so 3.9 is covered by running the tests, not by type-checking.
+The code is supported and tested on Python 3.10 - 3.15.
 
 One test file per module:
 
-| Test file | Covers | Needs mocking? |
-| --- | --- | --- |
-| `test_utils.py` | `join_msb_lsb`, `twos_complement` | No |
-| `test_models.py` | `RegisterInfo` validation | No |
-| `test_schema.py` | The catalog validator, in isolation | No |
-| `test_decoding.py` | Every data format, including range validation | No |
-| `test_registers.py` | Catalog loading, lookup, schema enforcement, duplicate keys | No |
-| `test_exceptions.py` | Messages and pickling of the exception classes | No |
-| `test_legacy.py` | The deprecated `SolaxRegistersInfo` shim | No |
-| `test_client.py` | Connect/disconnect, retries, backoff timing, the slave/device_id self-correction, read errors | Yes - mocks `pymodbus.client.ModbusSerialClient` |
+| Test file            | Covers                                                                                        | Needs mocking?                                   |
+|----------------------|-----------------------------------------------------------------------------------------------|--------------------------------------------------|
+| `test_utils.py`      | `join_msb_lsb`, `twos_complement`                                                             | No                                               |
+| `test_models.py`     | `RegisterInfo` validation                                                                     | No                                               |
+| `test_schema.py`     | The catalog validator, in isolation                                                           | No                                               |
+| `test_decoding.py`   | Every data format, including range validation                                                 | No                                               |
+| `test_registers.py`  | Catalog loading, lookup, schema enforcement, duplicate keys                                   | No                                               |
+| `test_exceptions.py` | Messages and pickling of the exception classes                                                | No                                               |
+| `test_legacy.py`     | The deprecated `SolaxRegistersInfo` shim                                                      | No                                               |
+| `test_client.py`     | Connect/disconnect, retries, backoff timing, the slave/device_id self-correction, read errors | Yes - mocks `pymodbus.client.ModbusSerialClient` |
 
 A test requiring `unittest.mock` outside `test_client.py` indicates that
 the logic under test has acquired an I/O dependency it should not have.

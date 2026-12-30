@@ -23,7 +23,7 @@ register addresses and decoding logic yourself.
 pip install solaxx3
 ```
 
-Requires Python 3.9+ (tested on 3.9 - 3.15).
+Requires Python 3.10+ (tested on 3.10 - 3.15).
 
 ## Quick start
 

@@ -7,7 +7,7 @@ name = "solaxx3"
 dynamic = ["version"]
 description = "Read register values from a Solax X3 inverter over Modbus RTU"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "MIT"
 authors = [
     { name = "Flavius Moldovan", email = "mkfam@protonmail.com" },
@@ -18,7 +18,6 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -76,13 +75,12 @@ line-length = 88
 
 [tool.ruff]
 line-length = 88
-target-version = "py39"
+target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
 
 [tool.mypy]
-# mypy itself can only target 3.10+; the code is run-tested on 3.9 as well
 python_version = "3.10"
 strict = true
 files = ["src/solaxx3"]

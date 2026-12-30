@@ -6,7 +6,7 @@ Full rewrite for production readiness.
 
 ### Breaking changes
 
-- Removed support for Python 3.8.
+- Removed support for Python 3.8 and 3.9.
 - Package restructured.
     - The `SolaxX3` class is now imported from `solaxx3` instead of from `solaxx3.solaxx3`.
     - The `SolaxRegisterInfo` class is deprecated and has been moved to `solaxx3.legacy`. A new, better class called

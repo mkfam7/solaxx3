@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal, NamedTuple, Union
+from typing import Any, Literal, NamedTuple
 
 RegisterType = Literal["input", "holding"]
 DataFormat = Literal["uint16", "int16", "uint32", "int32", "varchar", "datetime"]
 
-RegisterValue = Union[float, str, datetime]
+RegisterValue = float | str | datetime
 
 _INTEGER_FORMATS: frozenset[str] = frozenset({"uint16", "int16", "uint32", "int32"})
 

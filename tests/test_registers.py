@@ -139,5 +139,5 @@ def test_bundled_catalog_registers_do_not_overlap(register_type):
         (repo.get(name) for name in repo.list_names_by_type(register_type)),
         key=lambda info: info.address,
     )
-    for current, following in zip(infos, infos[1:]):
+    for current, following in zip(infos, infos[1:], strict=False):
         assert current.end_address <= following.address, (current.name, following.name)
