@@ -30,6 +30,7 @@ Requires Python 3.9+ (tested on 3.9 - 3.15).
 ```python
 from solaxx3 import SolaxX3
 
+# change port and baudrate as necessary
 inverter = SolaxX3(port="/dev/ttyUSB0", baudrate=115200).snapshot()
 
 voltage, unit = inverter.read("grid_voltage")
@@ -40,13 +41,9 @@ for name in inverter.list_register_names():
     print(f"{name}: {reading.value} {reading.unit}")
 ```
 
-`snapshot()` connects, reads every register and disconnects again. `read()`
-only decodes values from that in-memory snapshot, so it needs no connection:
-the serial port is held just for the time the inverter is actually being read,
-and is free for other programs afterwards. Call `snapshot()` again to refresh
-the values.
+Call `snapshot()` again to refresh the values.
 
-To manage the connection yourself, use the context manager:
+Or, use the context manager:
 
 ```python
 with SolaxX3(port="/dev/ttyUSB0") as inverter:
@@ -72,13 +69,7 @@ finally:
 
 `solaxx3` logs through the standard `logging` module under the `solaxx3`
 logger and never configures handlers itself. Retries and keyword fallbacks are
-reported at `WARNING`; to see them:
-
-```python
-import logging
-
-logging.basicConfig(level=logging.WARNING)
-```
+reported at `WARNING`.
 
 ## Configuration
 
@@ -96,22 +87,10 @@ SolaxX3(
 
 ## Error handling
 
-Errors raised while loading a catalog, connecting and reading subclass
-`solaxx3.SolaxX3Error`, so you can catch broadly or handle specific cases.
-Invalid constructor arguments raise `ValueError`, and an unreadable catalog
-file raises `OSError`.
+All errors raised by this package subclass `solaxx3.SolaxX3Error`, so you can
+catch broadly or handle specific cases.
 
-```python
-from solaxx3 import SolaxX3, SolaxConnectionError, RegisterReadError
-
-try:
-    inverter = SolaxX3().snapshot()
-except SolaxConnectionError:
-    ...  # the serial port could not be opened
-except RegisterReadError:
-    ...  # the inverter didn't respond after retries
-```
-
+- `OSError` - The supplied catalog is unreadable.
 - `SolaxConnectionError` - The program cannot connect to the inverter.
 - `CatalogValidationError` - The catalog is invalid in some way.
 - `UnknownRegisterError` - A register name is not present in the register catalog. Inherits from `KeyError`.
@@ -142,8 +121,11 @@ inverter = SolaxX3(register_repository=repo)
 Contributions welcome. Clone the repository, `pip install -e ".[dev]"`, and
 run `pytest`. See [DEVELOPMENT.md](https://github.com/mkfam7/solaxx3/blob/main/DEVELOPMENT.md)
 for the register catalog field reference, Modbus domain notes, and other
-details that aren't obvious from the code alone,
-and [CHANGELOG.md](https://github.com/mkfam7/solaxx3/blob/main/CHANGELOG.md) for release history.
+details that aren't obvious from the code alone.
+
+## Release history
+
+See [CHANGELOG.md](https://github.com/mkfam7/solaxx3/blob/main/CHANGELOG.md) for release history.
 
 ## License
 
