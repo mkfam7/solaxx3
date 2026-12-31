@@ -1,10 +1,4 @@
-"""Catalog of the inverter's Modbus registers.
-
-The register catalog used to be a ~3500-line hardcoded dict baked into a
-class body. That made it hard to review, diff, or reuse the data from
-non-Python tooling. It now lives in ``data/registers.json`` and is loaded
-once, validated, and exposed through :class:`RegisterRepository`.
-"""
+"""Catalog of the inverter's Modbus registers."""
 
 from __future__ import annotations
 
@@ -25,11 +19,8 @@ _DEFAULT_DATA_FILE = "registers.json"
 
 def _parse_catalog_json(text: str, source: str) -> Any:
     """Parse catalog JSON, turning every kind of syntax problem into a
-    :class:`CatalogValidationError`.
-
-    ``json`` silently keeps the *last* of two identical keys, which in a
-    hand-edited catalog of hundreds of entries would quietly drop a register
-    definition. Duplicates are therefore reported as errors instead.
+    :class:`CatalogValidationError`. Duplicate registers are reported
+    as errors.
     """
 
     duplicates: list[str] = []

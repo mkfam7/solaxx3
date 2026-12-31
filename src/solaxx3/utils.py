@@ -9,10 +9,6 @@ def join_msb_lsb(msb: int, lsb: int) -> int:
     Args:
         msb: the most-significant 16-bit word (0-65535).
         lsb: the least-significant 16-bit word (0-65535).
-
-    Example:
-        >>> join_msb_lsb(0x0001, 0x0002)
-        65538
     """
 
     if not 0 <= msb <= 0xFFFF:
@@ -24,14 +20,7 @@ def join_msb_lsb(msb: int, lsb: int) -> int:
 
 
 def twos_complement(number: int, bits: int) -> int:
-    """Interpret ``number`` as a signed two's-complement integer of ``bits`` width.
-
-    Example:
-        >>> twos_complement(0xFFFF, 16)
-        -1
-        >>> twos_complement(0x7FFF, 16)
-        32767
-    """
+    """Interpret ``number`` as a signed two's-complement integer of ``bits`` width."""
 
     if bits <= 0:
         raise ValueError(f"bits must be positive, got {bits}")

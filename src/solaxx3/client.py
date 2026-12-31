@@ -43,13 +43,6 @@ _SolaxX3T = TypeVar("_SolaxX3T", bound="SolaxX3")
 class SolaxX3:
     """Reads register values from a Solax X3 inverter over Modbus RTU.
 
-    Can be used as a context manager, which connects on entry and
-    disconnects on exit::
-
-        with SolaxX3(port="/dev/ttyUSB0") as inverter:
-            inverter.read_all_registers()
-            voltage, unit = inverter.read("grid_voltage")
-
     Args:
         port: serial device path (default: ``/dev/ttyUSB0``).
         baudrate: bits per second (default: 115200).
@@ -59,17 +52,16 @@ class SolaxX3:
         bytesize: number of bits per byte, 7 or 8 (default: 8).
         device_id: Modbus unit/slave id of the inverter (default: 1).
         register_repository: source of register definitions. Defaults to
-            the catalog bundled with this package -- override only if you
-            need a custom or partial register set.
+            the catalog bundled with this package. Override to provide a
+            custom catalog.
         max_retries: number of attempts for each block read before giving
-            up and raising :class:`RegisterReadError` (default: 3). Guards
-            against transient RS485/serial glitches, which are common on
-            these links. Note that pymodbus performs its own retries per
-            request (3 by default) underneath this, so one failing block can
-            cost up to ``max_retries * 4`` requests on the wire.
-        retry_backoff_seconds: base delay between retry attempts; doubles
-            after each attempt (exponential backoff), e.g. with the
-            default 0.2 the delays are 0.2s, 0.4s, ... (default: 0.2).
+            up and raising :class:`RegisterReadError` (default: 3). Note
+            that pymodbus performs its own retries per request (3 by
+            default) underneath this, so one failing block can cost up to
+            ``max_retries * 4`` requests on the wire.
+        retry_backoff_seconds: base delay between retry attempts, in
+        seconds (default: 0.2). Doubles after each attempt (e.g. with the
+        default 0.2 the delays are 0.2s, 0.4s, ...).
         validate_ranges: if True (default), raise
             :class:`RegisterValueOutOfRangeError` when a decoded value
             falls outside the sanity bounds declared for that register (if
@@ -163,7 +155,7 @@ class SolaxX3:
     def snapshot(self: _SolaxX3T) -> _SolaxX3T:
         """Load a snapshot of every register, holding the connection only while reading.
 
-        Connects, calls :meth:`read_all_registers` and disconnects again, so
+        Connects, reads all register variables, and disconnects again, so
         the serial port is free as soon as the data has been fetched.
         Afterwards :meth:`read` serves values from the in-memory snapshot
         and needs no connection. Call again to refresh the snapshot.
@@ -195,8 +187,8 @@ class SolaxX3:
     def read_all_registers(self) -> None:
         """Read every known input and holding register from the inverter.
 
-        Must be called (at least once) before :meth:`read`. Raises
-        :class:`RegisterReadError` if either read fails.
+        Must be called at least once before :meth:`read`. Raises
+        :class:`RegisterReadError` if any read fails.
         """
 
         if not self._connected:
@@ -224,8 +216,7 @@ class SolaxX3:
                 been called yet.
             RegisterReadError: if the register lies outside the data loaded
                 by the last :meth:`read_all_registers` call.
-            RegisterDecodeError: if the raw words cannot be decoded (e.g. the
-                inverter reports an invalid datetime).
+            RegisterDecodeError: if the raw words cannot be decoded.
             RegisterValueOutOfRangeError: if range validation is enabled
                 and the decoded value falls outside the register's
                 declared sanity bounds.
@@ -277,14 +268,10 @@ class SolaxX3:
     ) -> list[int]:
         """Read one block, retrying transient failures with exponential backoff.
 
-        A "transient failure" is a communication exception (see
-        ``_COMMUNICATION_ERRORS``, e.g. a serial timeout), a Modbus error
-        response (``response.isError()``), or a response carrying fewer
-        registers than requested (which would silently shift every later
-        address) -- all are common on noisy RS485 links and usually succeed on
-        the next attempt. Raises :class:`RegisterReadError` only once every
-        attempt has failed.
-        Other exceptions, such as a ``TypeError``, are bugs and propagate.
+        A "transient failure" is a communication exception, a Modbus error
+        response, or a response carrying fewer registers than requested and
+        usually succeed on the next attempt. Raises :class:`RegisterReadError`
+        only once every attempt has failed.
         """
 
         last_error: object = None
@@ -325,12 +312,9 @@ class SolaxX3:
         """Call ``read_fn``, self-correcting the slave/device_id keyword.
 
         The keyword name guessed in ``__init__`` from the pymodbus version
-        string might be wrong (unusual version string, a vendored fork, a
-        future rename pymodbus makes). If pymodbus rejects it with a
-        ``TypeError`` naming that keyword, this flips to the other name,
-        remembers it for every subsequent call on this client, and retries
-        once immediately -- so a wrong guess costs one extra call the first
-        time, not a permanently broken client.
+        string might be wrong. If pymodbus rejects it with a ``TypeError``
+        naming that keyword, this flips to the other name, remembers it for
+        every subsequent call on this client, and retries once immediately.
         """
 
         try:
@@ -402,11 +386,9 @@ _VERSION_PREFIX = re.compile(r"\s*(\d+)\.(\d+)")
 
 
 def _guess_slave_param_name(version_string: str) -> str:
-    """Best-effort guess of the Modbus unit-id keyword from a pymodbus version.
-
-    pymodbus's history for this keyword:
-        3.0 - 3.9  "slave="
-        3.10+      "device_id="  (renamed in pymodbus PR #2600)
+    """
+    Best-effort guess of the Modbus unit-id keyword from a pymodbus version.
+    Returns ``slave`` if version < 3.10, and ``device_id`` otherwise.
     """
 
     match = _VERSION_PREFIX.match(version_string)

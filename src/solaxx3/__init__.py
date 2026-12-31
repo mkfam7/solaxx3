@@ -1,4 +1,4 @@
-"""solaxx3 — read register values from a Solax X3 inverter over Modbus RTU."""
+"""Read register values from a Solax X3 inverter over Modbus RTU."""
 
 import logging
 

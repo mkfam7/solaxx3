@@ -1,17 +1,12 @@
 """Schema validation for the register catalog JSON file.
 
-Deliberately dependency-free (no ``jsonschema`` package) -- the catalog only
-needs a handful of keywords, and hand-rolling them keeps validation working
-in minimal environments without an extra install. The schema below is
-written in real JSON Schema shape (``type``/``properties``/``required``/
-``enum``/``minimum``/``additionalProperties``), so swapping in the real
-``jsonschema`` library later is a drop-in change if the schema ever needs
-keywords this validator doesn't support.
-
-Validating at load time means a typo or bad edit in ``registers.json``
-fails loudly and specifically (naming the register and field) at import
-time, instead of surfacing later as a confusing ``KeyError`` or ``TypeError``
-deep inside decoding.
+This module is deliberately dependency-free (no ``jsonschema`` package).
+The catalog only needs a handful of keywords, and hand-rolling them keeps
+validation working in minimal environments without an extra install. The
+schema below is written in real JSON Schema shape (``type``/
+``properties``/``required``/``enum``/``minimum``/``additionalProperties``
+), so swapping in the real ``jsonschema`` library later is a drop-in
+change if the schema ever needs keywords this validator doesn't support.
 """
 
 from __future__ import annotations

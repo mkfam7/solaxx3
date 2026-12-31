@@ -1,10 +1,4 @@
-"""Decode raw 16-bit register words into typed Python values.
-
-This is deliberately free of any Modbus/serial I/O: it only knows how to
-turn a list of raw register ints into the value a :class:`RegisterInfo`
-describes. Keeping it pure makes it trivial to unit test without a real
-(or mocked) inverter connection.
-"""
+"""Decode raw 16-bit register words into typed Python values."""
 
 from __future__ import annotations
 
@@ -30,9 +24,8 @@ def decode_register_value(
             numeric (integer) registers.
 
     Raises:
-        RegisterDecodeError: if the words cannot be decoded (too few words,
-            or an invalid datetime reported by the inverter).
-        RegisterValueOutOfRangeError: see ``validate_range``.
+        RegisterDecodeError: if the words cannot be decoded.
+        RegisterValueOutOfRangeError: see the ``validate_range`` parameter.
     """
 
     if len(raw_words) < register_info.data_length:

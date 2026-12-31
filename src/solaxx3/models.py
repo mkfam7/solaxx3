@@ -37,11 +37,7 @@ def _parse_address(name: str, address: int | str) -> int:
 
 @dataclass(frozen=True)
 class RegisterInfo:
-    """Immutable description of a single Modbus register.
-
-    Replaces the previous loosely-typed ``Dict[str, Union[int, str]]``
-    representation with a validated, self-documenting structure.
-    """
+    """Immutable description of a single Modbus register."""
 
     name: str
     address: int

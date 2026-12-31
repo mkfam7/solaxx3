@@ -1,10 +1,4 @@
-"""Exceptions raised by the solaxx3 package.
-
-Having a dedicated hierarchy lets callers catch ``SolaxX3Error`` for any
-package-specific failure, or a more specific subclass when they need to
-react differently (e.g. retry on :class:`RegisterReadError` but fail fast
-on :class:`UnknownRegisterError`).
-"""
+"""Exceptions raised by the solaxx3 package."""
 
 from __future__ import annotations
 
@@ -18,11 +12,7 @@ class SolaxConnectionError(SolaxX3Error):
 
 
 class UnknownRegisterError(SolaxX3Error, KeyError):
-    """Raised when a register name is not present in the register catalog.
-
-    Inherits from ``KeyError`` too, so existing code that only expects a
-    ``KeyError`` from a dict-like lookup keeps working.
-    """
+    """Raised when a register name is not present in the register catalog."""
 
     def __init__(self, name: str) -> None:
         self.name = name
@@ -50,7 +40,7 @@ class RegisterReadError(SolaxX3Error):
     """Raised when a Modbus read request to the inverter fails.
 
     Raised only after retries (see ``SolaxX3(max_retries=...)``) have been
-    exhausted — a single transient failure does not raise this.
+    exhausted.
     """
 
 
@@ -58,17 +48,14 @@ class RegisterDecodeError(SolaxX3Error, ValueError):
     """Raised when raw register words cannot be decoded into a value.
 
     Inherits from ``ValueError`` too, so code that caught the ``ValueError``
-    raised by earlier versions keeps working. Typical causes: an invalid
-    datetime reported by the inverter, or too few words for the register.
+    raised by earlier versions keeps working.
     """
 
 
 class CatalogValidationError(SolaxX3Error):
     """Raised when a register catalog JSON file fails schema validation.
 
-    Carries every problem found in the file (not just the first one), since
-    catalog files are hand-edited and it's much faster to fix all the
-    mistakes in one pass than to fix-and-reload repeatedly.
+    Carries every problem found in the file (not just the first one).
     """
 
     def __init__(self, errors: list[str]) -> None:
@@ -84,8 +71,7 @@ class RegisterValueOutOfRangeError(SolaxX3Error):
     """Raised when a decoded value falls outside its register's sanity range.
 
     This signals the *reading* is implausible (e.g. a corrupted register or
-    a decoding bug) — not a communication failure, so it is not retried the
-    way :class:`RegisterReadError` is.
+    a decoding bug) and does not indicate a communication failure.
     """
 
     def __init__(
