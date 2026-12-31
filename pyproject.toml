@@ -1,36 +1,91 @@
 [build-system]
-requires = ["setuptools >= 77.0.3"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "solaxx3"
-version = "1.0.5"
-description = "Read Solax X3 inverter registers via modbus interface (RS-485)"
+dynamic = ["version"]
+description = "Read register values from a Solax X3 inverter over Modbus RTU"
 readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
 authors = [
     { name = "Flavius Moldovan", email = "mkfam@protonmail.com" },
     { name = "Philip Moldovan", email = "phdfam@protonmail.com" },
 ]
-license = "MIT"
 license-files = ["LICENSE"]
 classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Typing :: Typed",
 ]
 keywords = ["Solax", "solax-x3", "solaxx3", "solar inverter", "RTU", "MODBUS"]
 dependencies = [
-    "pymodbus[serial] >= 3.0.0,<3.12.0",
+    "pymodbus[serial]>=3.0",
 ]
-requires-python = ">=3.8"
 
 [project.urls]
-Homepage = "https://github.com/mkfam7/solaxx3"
+Source = "https://github.com/mkfam7/solaxx3"
 Issues = "https://github.com/mkfam7/solaxx3/issues"
+Changelog = "https://github.com/mkfam7/solaxx3/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "black>=24.0",
+    "ruff>=0.4",
+    "mypy>=1.8",
+    "build>=1.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["solaxx3*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "solaxx3.__version__" }
+
+[tool.setuptools.package-data]
+solaxx3 = ["data/*.json", "py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+# surface deprecations early, so new Python releases don't break us silently
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["solaxx3"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+
+[tool.black]
+line-length = 88
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+files = ["src/solaxx3"]
+
+[[tool.mypy.overrides]]
+# older pymodbus releases don't annotate ``connect`` and ``close``
+module = "solaxx3.client"
+disallow_untyped_calls = false
