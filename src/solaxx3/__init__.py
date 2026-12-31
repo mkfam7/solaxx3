@@ -16,7 +16,7 @@ from .exceptions import (
 from .models import RegisterInfo, RegisterReading
 from .registers import RegisterRepository, default_repository
 
-__version__ = "2.0.0"
+__version__ = "2.0.1"
 
 # Recommended for libraries: without this, Python's last-resort handler prints
 # our warnings to stderr in applications that haven't configured logging.
