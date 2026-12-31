@@ -5,17 +5,14 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 ![Build badge](https://github.com/mkfam7/solaxx3/actions/workflows/python-package.yml/badge.svg)
 
-Read register values from a Solax X3 series inverter over Modbus RTU (serial/RS485).
+Reads register values from a Solax X3 series inverter over Modbus RTU (serial/RS485).
 
-`solaxx3` comes with a catalog of ~350 known Solax X3 registers, so you can read a value by name instead of tracking raw
-register addresses and decoding logic yourself.
+`solaxx3` comes with a catalog of 350+ known Solax X3 registers and helps you easily read them with no need for tracking raw register addresses and decoding logic yourself.
 
 ## Features
 
-- **Read by name** - a bundled JSON catalog maps ~350 register names to address, data type, scaling, and unit; decoding
-  is handled for you.
-- **Customizable catalog** - bring your own register definitions (a different firmware revision, a subset, extra
-  registers) as a JSON file.
+- **Read by register variable name** - a bundled JSON catalog provides friendly names to 350+ register addresses.
+- **Customizable catalog** - bring your own catalog (e.g. different firmware revisions, registers, etc.).
 
 ## Installation
 
@@ -31,52 +28,31 @@ Requires Python 3.10+ (tested on 3.10 - 3.15).
 from solaxx3 import SolaxX3
 
 # change port and baudrate as necessary
-inverter = SolaxX3(port="/dev/ttyUSB0", baudrate=115200).snapshot()
+s = SolaxX3(port="/dev/ttyUSB0", baudrate=115200).snapshot()  # retrieve all inverter parameter values
 
-voltage, unit = inverter.read("grid_voltage")
+voltage, unit = s.read("grid_voltage")
 print(f"Grid voltage: {voltage} {unit}")
 
-for name in inverter.list_register_names():
-    reading = inverter.read(name)
+for name in s.list_register_names():
+    reading = s.read(name)
     print(f"{name}: {reading.value} {reading.unit}")
-```
-
-Call `snapshot()` again to refresh the values.
-
-Or, use the context manager:
-
-```python
-with SolaxX3(port="/dev/ttyUSB0") as inverter:
-    inverter.read_all_registers()
-# the port is closed here; inverter.read(...) still works on the loaded data
-```
-
-Or connect and disconnect explicitly:
-
-```python
-inverter = SolaxX3(port="/dev/ttyUSB0")
-if not inverter.connect():
-    raise RuntimeError("Could not connect to inverter")
-
-try:
-    inverter.read_all_registers()
-    reading = inverter.read("grid_voltage")
-finally:
-    inverter.disconnect()
 ```
 
 ## Logging
 
-`solaxx3` logs through the standard `logging` module under the `solaxx3`
-logger and never configures handlers itself. Retries and keyword fallbacks are
-reported at `WARNING`.
+`solaxx3` produces logs managed via the standard `logging` module.  
+e.g.:
+```python
+import logging
+logging.basicConfig(level="WARNING")
+```
 
 ## Configuration
 
 ```python
 SolaxX3(
     port="/dev/ttyUSB0",  # serial device
-    baudrate=115200,  # baudrate value configured on inverter
+    baudrate=115200,  # baud rate value configured on inverter
     timeout=3,  # seconds, per request
     device_id=1,  # Modbus unit/slave id of the inverter
     max_retries=3,  # attempts per block read
@@ -90,7 +66,7 @@ SolaxX3(
 All errors raised by this package subclass `solaxx3.SolaxX3Error`, so you can
 catch broadly or handle specific cases.
 
-- `OSError` - The supplied catalog is unreadable.
+- `OSError` (built-in exception) - The supplied catalog is unreadable.
 - `SolaxConnectionError` - The program cannot connect to the inverter.
 - `CatalogValidationError` - The catalog is invalid in some way.
 - `UnknownRegisterError` - A register name is not present in the register catalog. Inherits from `KeyError`.
@@ -102,7 +78,42 @@ catch broadly or handle specific cases.
 
 ## Custom register catalogs
 
-To read from a different or partial register set, supply your own catalog file:
+### Creating a catalog file
+
+A catalog file is a JSON file representing a list of register variables. A register variable is a dictionary with the following possible fields:
+
+| field | required | description |
+| --- | --- | --- |
+| address | yes | The register address, either as a positive integer or as a hexadecimal string like "0x0000". |
+| register_type | yes | Whether the register is an "input" register or a "holding" register. |
+| data_format | yes | The type of the register: "uint16", "int16", "uint32", "int32", "varchar", "datetime". |
+| si_adj | yes | The adjustment factor to convert the value to the International System of Units. ("grid_voltage" = 2326, "si_adj" = 10, display value = 2326 / 10 = 232.6 V) |
+| signed | yes | "True" if the register type is "int16" or "int32"; else "False". |
+| data_unit | yes | This is used only to identify the unit of measurement. |
+| data_length | yes |For numerical values, this field represents the size of the variable, in words (1 word = 16 bits). For strings, this field represents the maximum number of characters allocated for this field. For datetime values, the field value must be "6".|
+| description | yes | A description of the register variable. |
+| min_value | no | The lowest logically valid value for this register. An error will be raised if the final value is lower than this threshold. If no value is set, the low boundary check will be skipped. |
+| max_value | no | The highest logically valid value for this register. An error will be raised if the final value is higher than this threshold. If no value is set, the high boundary check will be skipped. |
+
+Example:
+```json
+"grid_voltage": {
+    "address": "0x0000",
+    "register_type": "input",
+    "data_format": "uint16",
+    "si_adj": 10,
+    "signed": false,
+    "data_unit": "V",
+    "data_length": 1,
+    "description": "Grid voltage",
+    "min_value": 0,
+    "max_value": 300
+}
+```
+
+### Using a custom catalog file
+
+To use a user-supplied catalog file, use the following:
 
 ```python
 from solaxx3 import SolaxX3, RegisterRepository
@@ -111,17 +122,16 @@ repo = RegisterRepository.from_json_file("my_registers.json")
 inverter = SolaxX3(register_repository=repo)
 ```
 
+To disable bounds checking for all registers, use:
+
+```python
+inverter = SolaxX3(register_repository=repo, validate_ranges=False) 
+```
+
 ## Links
 
 - [Source code](https://github.com/mkfam7/solaxx3)
 - [Issue tracker](https://github.com/mkfam7/solaxx3/issues)
-
-## Development
-
-Contributions welcome. Clone the repository, `pip install -e ".[dev]"`, and
-run `pytest`. See [DEVELOPMENT.md](https://github.com/mkfam7/solaxx3/blob/main/DEVELOPMENT.md)
-for the register catalog field reference, Modbus domain notes, and other
-details that aren't obvious from the code alone.
 
 ## Release history
 

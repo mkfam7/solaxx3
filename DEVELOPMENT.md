@@ -6,18 +6,26 @@ This document describes the internal design and behavior of `solaxx3`module.
 
 ## Table of contents
 
-- [1. Data flow: register to value](#1-data-flow-register-to-value)
-- [2. Register catalog field reference](#2-register-catalog-field-reference)
-- [3. Data formats](#3-data-formats)
+- [Development Guide](#development-guide)
+  - [Table of contents](#table-of-contents)
+  - [1. Data flow: register to value](#1-data-flow-register-to-value)
+  - [2. Register catalog field reference](#2-register-catalog-field-reference)
+  - [3. Data formats](#3-data-formats)
     - [`uint16` / `int16`](#uint16--int16)
     - [`uint32` / `int32`](#uint32--int32)
     - [`varchar`](#varchar)
     - [`datetime`](#datetime)
-- [4. Project structure](#4-project-structure)
-- [5. Implementation details](#5-implementation-details)
-- [6. Adding a new register](#6-adding-a-new-register)
-- [7. Adding a new data format](#7-adding-a-new-data-format)
-- [8. Testing](#8-testing)
+  - [4. Project structure](#4-project-structure)
+  - [5. Implementation details](#5-implementation-details)
+    - [`data_format`'s `int`/`uint` naming does not control sign decoding](#data_formats-intuint-naming-does-not-control-sign-decoding)
+    - [The pymodbus `slave`/`device_id` keyword handling is two-layered](#the-pymodbus-slavedevice_id-keyword-handling-is-two-layered)
+    - [Retries happen per register block, not per `read_all_registers()` call](#retries-happen-per-register-block-not-per-read_all_registers-call)
+    - [The register catalog is a process-wide singleton by default](#the-register-catalog-is-a-process-wide-singleton-by-default)
+    - [Adding a field to the JSON schema is two edits, not one](#adding-a-field-to-the-json-schema-is-two-edits-not-one)
+    - [`src/` layout requires an editable install](#src-layout-requires-an-editable-install)
+  - [6. Adding a new register](#6-adding-a-new-register)
+  - [7. Adding a new data format](#7-adding-a-new-data-format)
+  - [8. Testing](#8-testing)
 
 ---
 
@@ -69,7 +77,7 @@ Every entry in `src/solaxx3/data/registers.json` has this shape:
 ```
 
 | Field                                          | Meaning                                                                                                                                                                                      | Notes                                                                                                                                                                                                                                                                                                                                                                      |
-|------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`address`**                                  | Where this value starts in the inverter's register map (0-based, within its `register_type`'s address space), as a hexadecimal string such as `"0x0100"` (a plain integer is also accepted). | Input and holding registers are separate address spaces - `"0x0000"` for an input register and `"0x0000"` for a holding register are two different physical locations. Taken directly from the inverter manufacturer's Modbus protocol document.                                                                                                                           |
 | **`register_type`**                            | `"input"` or `"holding"` - which Modbus address space `address` refers to.                                                                                                                   | Determines whether the client uses function code `0x04` (input, read-only) or `0x03` (holding, read/write) to fetch it. Which category a given value belongs to is decided by the manufacturer and is not inferable from the value itself.                                                                                                                                 |
 | **`data_format`**                              | One of `uint16`, `int16`, `uint32`, `int32`, `varchar`, `datetime`. Describes the shape of the data.                                                                                         | The `int`/`uint` naming does not by itself control sign decoding. See [section 5](#5-implementation-details). The fixed-size formats must have the matching `data_length` (checked at load time).                                                                                                                                                                          |
@@ -78,7 +86,7 @@ Every entry in `src/solaxx3/data/registers.json` has this shape:
 | **`data_unit`**                                | The unit string after scaling: `"V"`, `"A"`, `"Hz"`, `"°C"`, `"%"`, `"Wh"`, etc.                                                                                                             | Metadata for display only; has no effect on decoding.                                                                                                                                                                                                                                                                                                                      |
 | **`data_length`**                              | Number of consecutive 16-bit registers this value occupies.                                                                                                                                  | `1` for `uint16`/`int16`; `2` for `uint32`/`int32`; for `varchar`, the number of registers (each holds 2 ASCII characters, see [section 3](#3-data-formats)); `6` for `datetime` (one register per field: sec, minute, hour, day, month, year). An incorrect value truncates strings/datetime fields or misaligns subsequent registers when offsets are computed manually. |
 | **`description`**                              | Human-readable explanation of what this register represents.                                                                                                                                 | Free text, sourced from the manufacturer's documentation where possible.                                                                                                                                                                                                                                                                                                   |
-| **`min_value`** / **`max_value`** *(optional)* | Sanity bounds checked against the decoded value (after `si_adj` is applied), used to catch corrupted reads.                                                                                  | Not a substitute for real grid-code or hardware-spec limits - deliberately generous tripwires, not certified operating ranges. Only a small number of registers currently have these set. An unset bound is never checked.                                                                                                                                                 |
+| **`min_value`** / **`max_value`** _(optional)_ | Sanity bounds checked against the decoded value (after `si_adj` is applied), used to catch corrupted reads.                                                                                  | Not a substitute for real grid-code or hardware-spec limits - deliberately generous tripwires, not certified operating ranges. Only a small number of registers currently have these set. An unset bound is never checked.                                                                                                                                                 |
 
 ---
 
@@ -216,7 +224,7 @@ deliberately **not** switched off with `retries=0`: in pymodbus 3.7.x that
 setting also limits how often the client polls for the response bytes, and
 every read then fails even against a healthy device.
 
-`read_all_registers()` stores the new input and holding data only after *both*
+`read_all_registers()` stores the new input and holding data only after _both_
 reads succeeded, so a failure never leaves a mix of two snapshots.
 
 ### The register catalog is a process-wide singleton by default
@@ -325,7 +333,7 @@ The code is supported and tested on Python 3.10 - 3.15.
 One test file per module:
 
 | Test file            | Covers                                                                                        | Needs mocking?                                   |
-|----------------------|-----------------------------------------------------------------------------------------------|--------------------------------------------------|
+| -------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `test_utils.py`      | `join_msb_lsb`, `twos_complement`                                                             | No                                               |
 | `test_models.py`     | `RegisterInfo` validation                                                                     | No                                               |
 | `test_schema.py`     | The catalog validator, in isolation                                                           | No                                               |

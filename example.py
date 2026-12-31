@@ -1,8 +1,7 @@
 from solaxx3 import SolaxX3
 
 # adjust the serial port and baud rate as necessary
-inverter = SolaxX3(port="/dev/ttyUSB0", baudrate=115200)
-inverter.snapshot()
+inverter = SolaxX3(port="/dev/ttyUSB0", baudrate=115200).snapshot()
 
 for name in inverter.list_register_names():
     value, unit = inverter.read(name)
